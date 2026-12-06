@@ -232,6 +232,13 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     const badPercent = parseMistralUsage({ vibe_budget: { initial_budget: 300, usage_percentage: "n/a", currency: "USD" } });
     assert.equal(badPercent.summary.used, undefined, "malformed usage_percentage must not fabricate 0 used");
     assert.equal(badPercent.summary.remainingPercent, undefined, "malformed usage_percentage must not fabricate 100%");
+    const bothZero = parseMistralUsage({
+        vibe_budget: { initial_budget: 0, usage_percentage: 0, currency: "USD" },
+        api_budget: { initial_budget: 0, usage_percentage: 0, currency: "USD" }
+    });
+    assert.equal(bothZero.summary.name, "API 月度额度", "dual-zero budget falls back to API pool like gating");
+    const vibeZeroOnly = parseMistralUsage({ vibe_budget: { initial_budget: 0, usage_percentage: 0, currency: "USD" } });
+    assert.equal(vibeZeroOnly.summary.name, "Vibe Code 月度额度");
     assert.throws(() => parseMistralUsage({ vibe_budget: null }), /格式无效/);
 
     const kilo = parseKiloUsage([

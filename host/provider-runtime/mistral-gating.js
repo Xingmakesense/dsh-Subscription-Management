@@ -17,15 +17,28 @@ export const ENTITLEMENT = Object.freeze({
 });
 
 export const MISTRAL_CALL_SOURCE = "vibe_code";
+const DEFAULT_MISTRAL_BASE_URL = "https://api.mistral.ai";
 const MISTRAL_ENTITLEMENT_TTL_MS = 10 * 60 * 1000;
+const MISTRAL_NEGATIVE_TTL_MS = 60 * 1000;
 const MAX_CACHE_ENTRIES = 16;
 const BUDGET_PROBE_TIMEOUT_MS = 8_000;
 
 const entitlementCache = new Map();
 const entitlementInFlight = new Map();
 
-function keyHash(apiKey) {
+function normalizeRoot(baseURL) {
+    const raw = typeof baseURL === "string" && baseURL.trim().length > 0
+        ? baseURL.trim()
+        : DEFAULT_MISTRAL_BASE_URL;
+    return raw.replace(/\/+$/u, "").replace(/\/v1$/u, "");
+}
+
+function apiKeyDigest(apiKey) {
     return createHash("sha256").update(String(apiKey)).digest("hex");
+}
+
+function cacheKey(apiKey, baseURL) {
+    return `${normalizeRoot(baseURL)}\0${apiKeyDigest(apiKey)}`;
 }
 
 function nonNegativeNumber(value) {
@@ -113,9 +126,9 @@ export function vibeRemaining(entitlement) {
     return Math.max(0, entitlement.vibeLimit - entitlement.vibeUsed);
 }
 
-function setCachedEntitlement(hash, value, now) {
-    if (entitlementCache.has(hash)) entitlementCache.delete(hash);
-    entitlementCache.set(hash, { value, at: now });
+function setCachedEntitlement(key, value, now, ttlMs, keyDigest) {
+    if (entitlementCache.has(key)) entitlementCache.delete(key);
+    entitlementCache.set(key, { value, at: now, ttlMs, keyDigest });
     while (entitlementCache.size > MAX_CACHE_ENTRIES) {
         const oldest = entitlementCache.keys().next().value;
         if (oldest === undefined) break;
@@ -127,36 +140,44 @@ function setCachedEntitlement(hash, value, now) {
  * Record an already-fetched `/v1/billing/budget` reading so provider requests
  * reuse it without making a second network round trip.
  */
-export function recordMistralBudget(apiKey, payload, status = 200, now = Date.now()) {
+export function recordMistralBudget(apiKey, payload, status = 200, now = Date.now(), baseURL = DEFAULT_MISTRAL_BASE_URL) {
     const entitlement = entitlementOf(payload, status);
     if (typeof apiKey === "string" && apiKey.length > 0 && entitlement.state !== ENTITLEMENT.UNKNOWN) {
-        setCachedEntitlement(keyHash(apiKey), entitlement, now);
+        setCachedEntitlement(cacheKey(apiKey, baseURL), entitlement, now, MISTRAL_ENTITLEMENT_TTL_MS, apiKeyDigest(apiKey));
     }
     return entitlement;
 }
 
+function hasValidUnexpiredEntry(entry, now) {
+    return entry !== undefined
+        && entry.value?.state !== ENTITLEMENT.UNKNOWN
+        && now - entry.at < entry.ttlMs;
+}
+
 /**
- * Resolve Mistral Vibe entitlement for one API key with bounded caching and
- * single-flight deduplication. Network errors degrade to `UNKNOWN`.
+ * Resolve Mistral Vibe entitlement for one API key with bounded LRU caching,
+ * short 60s negative caching on transient/network failures, and single-flight deduplication.
  */
 export async function resolveMistralEntitlement(
     apiKey,
-    { baseURL = "https://api.mistral.ai", force = false, timeoutMs = BUDGET_PROBE_TIMEOUT_MS, now = Date.now() } = {}
+    { baseURL = DEFAULT_MISTRAL_BASE_URL, force = false, timeoutMs = BUDGET_PROBE_TIMEOUT_MS, now = Date.now() } = {}
 ) {
     if (typeof apiKey !== "string" || apiKey.length === 0) {
         return entitlementOf(null, 0);
     }
-    const hash = keyHash(apiKey);
-    if (!force) {
-        const cached = entitlementCache.get(hash);
-        if (cached !== undefined && now - cached.at < MISTRAL_ENTITLEMENT_TTL_MS) {
-            return cached.value;
-        }
+    const root = normalizeRoot(baseURL);
+    const digest = apiKeyDigest(apiKey);
+    const key = `${root}\0${digest}`;
+    const existingCache = entitlementCache.get(key);
+    if (!force && existingCache !== undefined && now - existingCache.at < existingCache.ttlMs) {
+        // Refresh LRU position on read hit.
+        entitlementCache.delete(key);
+        entitlementCache.set(key, existingCache);
+        return existingCache.value;
     }
-    const existing = entitlementInFlight.get(hash);
+    const existing = entitlementInFlight.get(key);
     if (existing !== undefined) return existing;
 
-    const root = String(baseURL).replace(/\/+$/u, "").replace(/\/v1$/u, "");
     const pending = (async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -175,25 +196,34 @@ export async function resolveMistralEntitlement(
             }
             const parsed = entitlementOf(payload, response.status);
             if ((response.ok && parsed.state !== ENTITLEMENT.UNKNOWN) || response.status === 403) {
-                setCachedEntitlement(hash, parsed, Date.now());
+                setCachedEntitlement(key, parsed, now, MISTRAL_ENTITLEMENT_TTL_MS, digest);
+            } else if (!hasValidUnexpiredEntry(entitlementCache.get(key), now)) {
+                setCachedEntitlement(key, parsed, now, MISTRAL_NEGATIVE_TTL_MS, digest);
             }
             return parsed;
         } catch {
-            return entitlementOf(null, 0);
+            const unknown = entitlementOf(null, 0);
+            if (!hasValidUnexpiredEntry(entitlementCache.get(key), now)) {
+                setCachedEntitlement(key, unknown, now, MISTRAL_NEGATIVE_TTL_MS, digest);
+            }
+            return unknown;
         } finally {
             clearTimeout(timer);
         }
     })().finally(() => {
-        if (entitlementInFlight.get(hash) === pending) entitlementInFlight.delete(hash);
+        if (entitlementInFlight.get(key) === pending) entitlementInFlight.delete(key);
     });
 
-    entitlementInFlight.set(hash, pending);
+    entitlementInFlight.set(key, pending);
     return pending;
 }
 
 export function clearMistralEntitlementCache(apiKey) {
     if (typeof apiKey === "string" && apiKey.length > 0) {
-        entitlementCache.delete(keyHash(apiKey));
+        const digest = apiKeyDigest(apiKey);
+        for (const [key, entry] of entitlementCache.entries()) {
+            if (entry.keyDigest === digest) entitlementCache.delete(key);
+        }
         return;
     }
     entitlementCache.clear();

@@ -371,6 +371,39 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.equal(cachedVibe.state, ENTITLEMENT.VIBE);
     assert.equal(cachedVibe.vibeLimit, 300);
 
+    // 60s short negative cache prevents repeated network stalls, then recovers.
+    clearMistralEntitlementCache();
+    let probeAttempts = 0;
+    const baseNow = 1_700_000_000_000;
+    globalThis.fetch = async () => {
+        probeAttempts += 1;
+        if (probeAttempts === 1) throw new Error("network down");
+        return new Response(JSON.stringify(vibeBudget), { status: 200 });
+    };
+    assert.equal((await resolveMistralEntitlement("neg-cache-key", { now: baseNow })).state, ENTITLEMENT.UNKNOWN);
+    assert.equal(probeAttempts, 1);
+    assert.equal((await resolveMistralEntitlement("neg-cache-key", { now: baseNow + 10_000 })).state, ENTITLEMENT.UNKNOWN);
+    assert.equal(probeAttempts, 1, "negative cache must absorb retries inside 60s");
+    assert.equal((await resolveMistralEntitlement("neg-cache-key", { now: baseNow + 65_000 })).state, ENTITLEMENT.VIBE);
+    assert.equal(probeAttempts, 2, "probe must recover after 60s negative cache expires");
+
+    // Cache isolation per baseURL + full clear by apiKey.
+    clearMistralEntitlementCache();
+    recordMistralBudget("same-key-multi-url", vibeBudget, 200, baseNow, "https://api.mistral.ai");
+    recordMistralBudget("same-key-multi-url", { api_budget: { initial_budget: 20, usage_percentage: 0, currency: "USD" } }, 200, baseNow, "https://proxy.example/v1");
+    globalThis.fetch = async () => { throw new Error("multi-url cache miss"); };
+    assert.equal((await resolveMistralEntitlement("same-key-multi-url", { baseURL: "https://api.mistral.ai", now: baseNow })).state, ENTITLEMENT.VIBE);
+    assert.equal((await resolveMistralEntitlement("same-key-multi-url", { baseURL: "https://proxy.example", now: baseNow })).state, ENTITLEMENT.API_ONLY);
+    clearMistralEntitlementCache("same-key-multi-url");
+    let multiHits = 0;
+    globalThis.fetch = async () => {
+        multiHits += 1;
+        return new Response(JSON.stringify({}), { status: 403 });
+    };
+    await resolveMistralEntitlement("same-key-multi-url", { baseURL: "https://api.mistral.ai", now: baseNow });
+    await resolveMistralEntitlement("same-key-multi-url", { baseURL: "https://proxy.example", now: baseNow });
+    assert.equal(multiHits, 2, "clearMistralEntitlementCache(apiKey) clears every baseURL entry for that key");
+
     assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN), false, "unknown state defaults to fail-closed passthrough");
     assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "passthrough"), false);
     assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "inject"), true);

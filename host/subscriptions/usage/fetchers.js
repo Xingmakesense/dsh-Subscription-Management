@@ -325,15 +325,13 @@ async function fetchMistral(vendor, credential, context) {
     requireKinds(vendor, credential, ["api-key"]);
     const headers = { authorization: `Bearer ${credential.secret}`, accept: "application/json" };
     const budget = await requestVendor(vendor, "https://api.mistral.ai/v1/billing/budget", { headers });
-    // Share the fresh budget reading with MistralSubscriptionAdapter so chat calls avoid a duplicate probe.
-    if (budget.response.ok) {
-        recordMistralBudget(credential.secret, budget.payload, budget.response.status, context.now);
-    }
     if (budget.response.status === 403) {
         throw fail(vendor, "AUTH",
             "Mistral 接受了 API Key，但账号没有 see_org_inference_usage 权限，无法读取月度账单额度；请联系组织管理员授权");
     }
     const payload = assertResponse(vendor, budget, credential);
+    // Share the fresh budget reading with MistralSubscriptionAdapter so chat calls avoid a duplicate probe.
+    recordMistralBudget(credential.secret, payload, budget.response.status, context.now);
     let plan;
     try {
         const subscription = await requestVendor(vendor, "https://api.mistral.ai/v1/billing/subscription", { headers });

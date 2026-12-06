@@ -753,9 +753,9 @@ export function parseMistralUsage(payload, input) {
     const api = mistralBudgetRow(payload.api_budget, "API 月度额度");
     const rows = [vibe, api].filter(Boolean);
     if (rows.length === 0) throw parseFail(vendor);
-    // Prefer the Vibe Code pool as the headline when available (`limit > 0`),
-    // falling back to API budget for Studio-only accounts.
-    const summary = rows.find((row) => Number.isFinite(row.limit) && row.limit > 0) ?? vibe ?? api;
+    // Prefer the Vibe Code pool as the headline when funded (`limit > 0`),
+    // falling back to API budget when both are zero to stay aligned with gating.
+    const summary = rows.find((row) => Number.isFinite(row.limit) && row.limit > 0) ?? api ?? vibe;
     const details = rows.length > 1
         ? rows.map((row) => ({ label: row.name, text: mistralDetailText(row) })).filter((item) => item.text !== undefined)
         : [];
