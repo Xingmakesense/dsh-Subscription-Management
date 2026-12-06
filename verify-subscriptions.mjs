@@ -496,58 +496,10 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(gemUsage.value.usage.limits[0].remainingPercent, 90);
     globalThis.fetch = geminiSavedFetch;
 
-    // models/list, models/save, models/reset attach live `verified` status per vendor/group.
-    store.set(vendorCredentialName("mistral"), JSON.stringify({
-        version: 1,
-        kind: "api-key",
-        secret: "mistral-good",
-        source: "manual",
-        verifiedFingerprint: fingerprintCredential({ kind: "api-key", secret: "mistral-good" })
-    }));
-    store.set(vendorCredentialName("protocom"), JSON.stringify({
-        version: 1,
-        kind: "api-key-groups",
-        secret: { aggregate: "agg-key", codex: "codex-key" },
-        source: "manual",
-        groupStates: {
-            aggregate: {
-                configured: true,
-                verified: true,
-                verifiedFingerprint: fingerprintCredential({ kind: "api-key", secret: "agg-key" })
-            },
-            codex: {
-                configured: true,
-                verified: false
-            }
-        }
-    }));
-    const modelRuntimeStub = {
-        listModelSettings: () => [
-            { provider: "mistral-subscription", vendorId: "mistral", groupKey: "mistral" },
-            { provider: "codex-subscription", vendorId: "chatgpt", groupKey: "codex" },
-            { provider: "protocom-aggregate", vendorId: "protocom", groupKey: "aggregate" },
-            { provider: "protocom-codex", vendorId: "protocom", groupKey: "codex" }
-        ],
-        saveModelSettings: async () => ({ provider: "mistral-subscription", vendorId: "mistral", groupKey: "mistral" }),
-        resetModelSettings: async () => ({ provider: "protocom-codex", vendorId: "protocom", groupKey: "codex" })
-    };
-    const modelHandler = createHandler(ctx, scope, modelRuntimeStub);
-    const listedModels = await modelHandler("models/list", {});
-    assert.equal(listedModels.ok, true);
-    assert.deepEqual(
-        listedModels.value.providers.map((entry) => [entry.provider, entry.verified]),
-        [
-            ["mistral-subscription", true],
-            ["codex-subscription", false],
-            ["protocom-aggregate", true],
-            ["protocom-codex", false]
-        ],
-        "models/list must attach accurate per-vendor and per-group verified flags"
-    );
-    const savedModel = await modelHandler("models/save", { provider: "mistral-subscription" });
-    assert.equal(savedModel.value.provider.verified, true);
-    const resetModel = await modelHandler("models/reset", { provider: "protocom-codex" });
-    assert.equal(resetModel.value.provider.verified, false);
+    // No custom model RPC endpoints are added beyond v1.3.3; model management uses DSH native remote.settings & remote.llm.
+    const removedModelsEndpoint = await handler("models/list", {});
+    assert.equal(removedModelsEndpoint.ok, false, "models/list must not exist as a custom subscription RPC endpoint");
+    assert.match(removedModelsEndpoint.error.message, /unknown subscription endpoint/);
 
     // The provider runtime asks for a token per request; a stale manual record
     // is refreshed once and persisted, a fresh one is reused untouched, and an

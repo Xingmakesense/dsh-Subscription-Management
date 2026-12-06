@@ -53,6 +53,9 @@ const {
     modelDraftFromProvider,
     reorderList,
     mergeDiscoveredModels,
+    projectNativeModelProviders,
+    buildSettingsMutateOps,
+    unwrapRemoteResult,
     filterVerifiedModelProviders,
     filterDiscoveredModels,
     applySelectedDiscoveredModels,
@@ -647,7 +650,10 @@ const {
     // Verify SubscriptionSettings switches into SubscriptionModelSettings when activeTab === "models".
     const modelsTabCreated = [];
     const modelsTabInstance = captured.factory((id) => (id === "react" ? fakeReactBase(modelsTabCreated, { 1: "models" }) : {}));
-    modelsTabInstance.__test.SubscriptionSettings({ rpc: { call: async () => ({ ok: true, value: { providers: [] } }) } });
+    modelsTabInstance.__test.SubscriptionSettings({
+        rpc: { call: async () => ({ ok: true, value: { vendors: {} } }) },
+        getRemote: () => undefined
+    });
     assert.equal(
         modelsTabCreated.some((node) => node.type === modelsTabInstance.__test.SubscriptionModelSettings && node.props?.embedded === true),
         true,
@@ -712,7 +718,11 @@ const {
         11: "codex",
         12: new Set(["gpt-5-codex"])
     }) : {}));
-    modelModalInstance.__test.SubscriptionModelSettings({ rpc: { call: async () => ({ ok: true, value: { providers: [] } }) }, embedded: true });
+    modelModalInstance.__test.SubscriptionModelSettings({
+        rpc: { call: async () => ({ ok: true, value: { vendors: {} } }) },
+        getRemote: () => undefined,
+        embedded: true
+    });
     const modelModalText = JSON.stringify(modelModalCreated.map((node) => node.children));
     assert.equal(modelModalText.includes("claude-subscription"), false, "unverified providers must be hidden in model management");
     assert.equal(modelModalText.includes("codex-subscription"), true, "verified providers must be rendered in model management");
@@ -768,10 +778,12 @@ const {
     assert.equal(crowded.title.includes("其他订阅"), true, "other vendors are listed in the hover text");
 }
 
-// K. Native-parity subscription model editor pure helpers.
+// K. Native-parity subscription model editor pure helpers & DSH native remote projection.
 {
     const sampleProvider = {
         provider: "mistral-subscription",
+        sectionKey: "mistralSubscription",
+        groupKey: "mistral",
         enabled: true,
         displayName: "Mistral Vibe",
         defaultDisplayName: "Mistral Vibe",
@@ -784,7 +796,6 @@ const {
         replayReasoning: false,
         assistantTextReplay: "keep",
         streamIdleTimeoutMs: 300_000,
-        mistral: { injectCallSource: true, onUnknownEntitlement: "passthrough" },
         customized: false,
         models: [
             {
@@ -801,6 +812,57 @@ const {
     assert.equal(draft.models[0].image, true);
     assert.equal(draft.models[0].reasoningEnabled, true);
     assert.equal(validateModelDraft(draft, sampleProvider), undefined);
+
+    // Project native DSH remote.settings + remote.llm + auth/status into provider rows.
+    const projected = projectNativeModelProviders({
+        configurableProviders: [
+            { provider: "mistral-subscription", displayName: "Mistral Custom", settingsNs: "dsh-subscription-management", settingsPath: ["providers", "mistralSubscription", "groups", "mistral"] },
+            { provider: "claude-subscription", displayName: "Claude Pro / Max", settingsNs: "dsh-subscription-management", settingsPath: ["providers", "claudeSubscription", "groups", "claude"] },
+            { provider: "protocom-aggregate", displayName: "Protocom Aggregate", settingsNs: "dsh-subscription-management", settingsPath: ["providers", "protocom", "groups", "aggregate"] },
+            { provider: "unrelated-provider", displayName: "Other", settingsNs: "other-plugin", settingsPath: [] }
+        ],
+        settingsView: {
+            ns: "dsh-subscription-management",
+            revision: 3,
+            value: {
+                providers: {
+                    mistralSubscription: {
+                        baseURL: "https://api.mistral.ai",
+                        groups: {
+                            mistral: {
+                                enabled: true,
+                                displayName: "Mistral Custom",
+                                protocol: "chat-completions",
+                                models: [{ id: "mistral-large-4", name: "Mistral Large 4", contextWindow: 1_048_576, inputModalities: ["text", "image"] }]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        authVendors: {
+            mistral: { configured: true, verified: true, method: "api-key" },
+            claude: { configured: false, verified: false },
+            protocom: { configured: true, verified: true, method: "api-key-groups", groups: { aggregate: { configured: true, verified: true } } }
+        }
+    });
+    assert.equal(projected.length, 3, "only dsh-subscription-management configurable providers are projected");
+    assert.equal(projected[0].verified, true);
+    assert.equal(projected[0].customized, true);
+    assert.equal(projected[0].protocol, "chat-completions");
+    assert.equal(projected[1].verified, false);
+    assert.equal(projected[2].verified, true);
+
+    const mutateOps = buildSettingsMutateOps({ ...draft, customized: true }, sampleProvider);
+    assert.equal(mutateOps.some((op) => op.op === "unset" && op.path.join(".") === "providers.mistralSubscription.groups.mistral.displayName"), true,
+        "default displayName must emit unset");
+    assert.equal(mutateOps.some((op) => op.op === "set" && op.path.join(".") === "providers.mistralSubscription.groups.mistral.models"), true);
+    const resetOps = buildSettingsMutateOps({ ...draft, displayName: "Custom Name", customized: false }, sampleProvider);
+    assert.equal(resetOps.some((op) => op.op === "set" && op.path.join(".") === "providers.mistralSubscription.groups.mistral.displayName" && op.value === "Custom Name"), true);
+    assert.equal(resetOps.some((op) => op.op === "unset" && op.path.join(".") === "providers.mistralSubscription.groups.mistral.models"), true);
+
+    assert.deepEqual(unwrapRemoteResult({ ok: true, value: [1, 2] }), [1, 2]);
+    assert.throws(() => unwrapRemoteResult({ ok: false, error: { message: "conflict" } }), /conflict/);
 
     const reordered = reorderList(["a", "b", "c"], 2, 0);
     assert.deepEqual(reordered, ["c", "a", "b"]);

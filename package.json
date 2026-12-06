@@ -1,6 +1,6 @@
 {
   "name": "dsh-subscription-management",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "dsh-Subscription-Management：多厂商订阅认证、严格按提供商匹配的额度卡片，Claude/ChatGPT/Mistral Vibe 直连原生 provider，以及 DeepSeek 余额/今日用量。",
   "type": "module",
   "main": "host.js",
@@ -41,7 +41,6 @@
     "host/subscriptions/usage/fetchers.js",
     "host/provider-runtime/index.js",
     "host/provider-runtime/custom-models.js",
-    "host/provider-runtime/model-settings.js",
     "host/provider-runtime/subscription-transport.js",
     "host/provider-runtime/subscription-oauth.js",
     "host/provider-runtime/mistral-gating.js",
@@ -77,7 +76,7 @@
   },
   "scripts": {
     "build:client": "node scripts/build-client.mjs",
-    "check": "node scripts/build-client.mjs --check && node --check client.js && node --check host.js && node --check host/options.js && node --check host/status.js && node --check host/accounts.js && node --check host/subscriptions/catalog.js && node --check host/subscriptions/credentials.js && node --check host/subscriptions/http.js && node --check host/subscriptions/index.js && node --check host/subscriptions/kimi-oauth.js && node --check host/subscriptions/mistral-signin.js && node --check host/subscriptions/usage.js && node --check host/subscriptions/usage/common.js && node --check host/subscriptions/usage/oauth.js && node --check host/subscriptions/usage/parsers.js && node --check host/subscriptions/usage/fetchers.js && node --check host/provider-runtime/index.js && node --check host/provider-runtime/custom-models.js && node --check host/provider-runtime/model-settings.js && node --check host/provider-runtime/subscription-transport.js && node --check host/provider-runtime/subscription-oauth.js && node --check host/provider-runtime/mistral-gating.js && node --check host/provider-runtime/mistral-subscription.js && node --check host/provider-runtime/telemetry-view.js && node --check scripts/build-client.mjs",
+    "check": "node scripts/build-client.mjs --check && node --check client.js && node --check host.js && node --check host/options.js && node --check host/status.js && node --check host/accounts.js && node --check host/subscriptions/catalog.js && node --check host/subscriptions/credentials.js && node --check host/subscriptions/http.js && node --check host/subscriptions/index.js && node --check host/subscriptions/kimi-oauth.js && node --check host/subscriptions/mistral-signin.js && node --check host/subscriptions/usage.js && node --check host/subscriptions/usage/common.js && node --check host/subscriptions/usage/oauth.js && node --check host/subscriptions/usage/parsers.js && node --check host/subscriptions/usage/fetchers.js && node --check host/provider-runtime/index.js && node --check host/provider-runtime/custom-models.js && node --check host/provider-runtime/subscription-transport.js && node --check host/provider-runtime/subscription-oauth.js && node --check host/provider-runtime/mistral-gating.js && node --check host/provider-runtime/mistral-subscription.js && node --check host/provider-runtime/telemetry-view.js && node --check scripts/build-client.mjs",
     "test": "node scripts/build-client.mjs --check && node verify-host.cjs && node verify-client.mjs && node verify-subscriptions.mjs && node verify-provider-runtime.mjs && node verify-channel.mjs && node verify-compat.mjs"
   },
   "peerDependencies": {

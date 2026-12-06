@@ -6,7 +6,7 @@
 - `client/quota.js`：窗口选择、布局、按 vendor 隔离的 RPC 状态机。
 - `client/balance-card.js`：卡片、模型跟随（`useSessions` + `modelDirectories`）和轮次结束刷新。
 - `client/quota-settings.js`：认证页、拖动排序、API 管理。
-- `client/model-settings.js`：独立「订阅模型」设置页，与 DSH 原生模型编辑器对齐（提供方配置、模型增删改排序、上下文、图片、推理档位与获取可用模型）。
+- `client/model-settings.js`：统一「订阅管理」视图与「模型管理」编辑器，通过 DSH 原生 `remote.settings`（`describe`/`mutate`）与 `remote.llm`（`listConfigurableProviders`/`discoverModels`）实现提供方配置、模型增删改排序、上下文、图片、推理档位与「选择模型」弹窗，不新增自定义 Host 模型 RPC。
 - `host/subscriptions/credentials.js`：Host 凭据、CLI 只读链接、验证指纹。
 - `host/subscriptions/kimi-oauth.js`：Kimi 设备授权状态机。
 - `host/subscriptions/mistral-signin.js`：Mistral Vibe PKCE 浏览器登录状态机。
@@ -15,7 +15,7 @@
 - `host/provider-runtime/subscription-transport.js`：Claude / Codex / Mistral 共享 SSE 流式直连传输。
 - `host/provider-runtime/subscription-oauth.js`：Claude / ChatGPT(Codex) 订阅登录 provider。
 - `host/provider-runtime/mistral-gating.js` 与 `mistral-subscription.js`：Mistral Vibe 资格判定（未知状态默认安全 `passthrough`）与零网关直连 provider（按 `vibe_budget` 注入 `metadata.call_source`，保留缓存前缀并发送 `x-affinity`）。
-- `host/provider-runtime/custom-models.js` 与 `model-settings.js`：按分组持久化自定义模型目录、`displayName`、`maxTokens`、输入模态与推理档位覆盖，通过 `settings.mutate` 热更新生效，无需改动上游 vendored 文件。
+- `host/provider-runtime/custom-models.js`：按分组读取用户自定义模型目录、`displayName`、`maxTokens`、输入模态与推理档位覆盖，响应 DSH 原生 `settings.mutate` 热更新，无需改动上游 vendored 文件或新增 Host 模型 RPC。
 - `host/accounts.js`：DeepSeek 余额与今日账本；Host RPC 前缀路由（`createAccountRoute`）与信封处理。
 - `subscriptions.json`：厂商目录唯一事实源，不得另写一份厂商清单。
 

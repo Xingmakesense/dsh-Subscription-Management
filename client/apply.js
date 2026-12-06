@@ -15,6 +15,8 @@
                     if (slots === undefined || rpc === undefined) return false;
                     const modelDirectories = scope.get("modelDirectories")
                         ?? (typeof ctx.get === "function" ? ctx.get("modelDirectories") : undefined);
+                    const getRemote = () => scope.get("remote")
+                        ?? (typeof ctx.get === "function" ? ctx.get("remote") : undefined);
                     if (disposeBalance === undefined) {
                         disposeBalance = slots.inject(BALANCE_SLOT, () => slots.register({
                             name: BALANCE_SLOT,
@@ -29,7 +31,7 @@
                             id: "dsh-subscription-management-auth",
                             order: 17,
                             label: "订阅管理",
-                            inject: () => ({ rpc })
+                            inject: () => ({ rpc, getRemote })
                         }, SubscriptionSettings));
                     }
                     return true;
@@ -118,6 +120,9 @@
                 modelDraftFromProvider,
                 reorderList,
                 mergeDiscoveredModels,
+                projectNativeModelProviders,
+                buildSettingsMutateOps,
+                unwrapRemoteResult,
                 filterVerifiedModelProviders,
                 filterDiscoveredModels,
                 applySelectedDiscoveredModels,

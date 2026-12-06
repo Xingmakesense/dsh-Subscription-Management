@@ -482,6 +482,8 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
             }
         }
     };
+    const volatileListeners = [];
+    let registeredDiscovery;
     const mistralCtx = {
         logger: { warn() {} },
         get(key) {
@@ -506,7 +508,10 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
             };
         },
         effect(callback) { return callback(); },
-        on() { return () => {}; },
+        on(event, listener) {
+            if (event === "loader/volatile-update") volatileListeners.push(listener);
+            return () => {};
+        },
         llm: {
             registerConfigurableProviders(entries) {
                 const handle = () => {};
@@ -514,7 +519,10 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
                 handle.replace = (next) => { mistralDirectories.splice(0, mistralDirectories.length, ...next); };
                 return handle;
             },
-            registerModelDiscovery() { return () => {}; },
+            registerModelDiscovery(_ns, discoverFn) {
+                registeredDiscovery = discoverFn;
+                return () => {};
+            },
             registerAdapter(routes, adapter) {
                 const entry = { routes: [...routes], adapter };
                 mistralAdapters.push(entry);
@@ -619,42 +627,46 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     });
     assert.deepEqual(discovered.map((m) => m.id), ["mistral-large-4"]);
 
-    // Model settings service: list, discover, save custom catalog & displayName, resolve, and reset.
-    const listBefore = mistralRuntime.listModelSettings();
-    const mistralEntry = listBefore.find((entry) => entry.provider === "mistral-subscription");
-    assert.ok(mistralEntry !== undefined);
-    assert.equal(mistralEntry.mistral.onUnknownEntitlement, "passthrough");
-    assert.equal(mistralEntry.customized, false);
+    // Native DSH interface alignment: installProviderRuntime exposes only the exact v1.3.3 methods,
+    // responds to native registerModelDiscovery & loader/volatile-update (from remote.settings.mutate).
+    assert.deepEqual(
+        Object.keys(mistralRuntime).sort(),
+        ["allowsAutoModelSetup", "attach", "completeAuthentication", "currentGroup", "familyForProvider", "fetchUsage", "sync"],
+        "installProviderRuntime must retain the exact v1.3.3 public interface"
+    );
+    assert.equal(typeof registeredDiscovery, "function", "registerModelDiscovery hook must be registered");
+    const discoveredMistralUi = await registeredDiscovery({ provider: "mistral-subscription" });
+    assert.deepEqual(discoveredMistralUi.map((m) => m.id), ["mistral-large-4"]);
+    const discoveredClaudeUi = await registeredDiscovery({ provider: "claude-subscription" });
+    assert.equal(discoveredClaudeUi.length > 0, true, "OAuth family discovery returns static registry");
+    const discoveredCodexUi = await registeredDiscovery({ provider: "codex-subscription" });
+    assert.equal(discoveredCodexUi.length > 0, true, "Codex family discovery returns static registry");
 
-    const discoveredForUi = await mistralRuntime.discoverProviderModels({ provider: "mistral-subscription" });
-    assert.deepEqual(discoveredForUi.models.map((m) => m.id), ["mistral-large-4"]);
-
-    const saved = await mistralRuntime.saveModelSettings({
-        provider: "mistral-subscription",
-        enabled: true,
-        displayName: "Mistral Custom",
-        baseURL: "https://api.mistral.ai",
-        allowCustomBaseURL: false,
-        protocol: "chat-completions",
-        mistral: { injectCallSource: true, onUnknownEntitlement: "passthrough" },
-        customized: true,
-        models: [
-            {
-                id: "my-custom-vibe-model",
-                name: "My Custom Vibe",
-                contextWindow: 131_072,
-                maxTokens: 16_384,
-                inputModalities: ["text"],
-                reasoning: {
-                    enabled: true,
-                    efforts: [{ id: "low", name: "low" }, { id: "max", name: "max" }],
-                    defaultEffort: "max"
+    // Simulate DSH native remote.settings.mutate updating displayName & custom models, then firing volatile-update.
+    await mistralCtx.get("settings").mutate("dsh-subscription-management", [
+        { op: "set", path: ["providers", "mistralSubscription", "groups", "mistral", "displayName"], value: "Mistral Custom" },
+        {
+            op: "set",
+            path: ["providers", "mistralSubscription", "groups", "mistral", "models"],
+            value: [
+                {
+                    id: "my-custom-vibe-model",
+                    name: "My Custom Vibe",
+                    contextWindow: 131_072,
+                    maxTokens: 16_384,
+                    inputModalities: ["text"],
+                    reasoning: {
+                        enabled: true,
+                        efforts: [{ id: "low", name: "low" }, { id: "max", name: "max" }],
+                        defaultEffort: "max"
+                    }
                 }
-            }
-        ]
-    });
-    assert.equal(saved.customized, true);
-    assert.equal(saved.displayName, "Mistral Custom");
+            ]
+        }
+    ]);
+    for (const listener of volatileListeners) listener();
+    await new Promise((resolve) => setImmediate(resolve));
+
     assert.equal(mistralDirectories.find((entry) => entry.provider === "mistral-subscription")?.displayName, "Mistral Custom");
     const customListed = await adapterEntry.adapter.listModels("mistral-subscription");
     assert.deepEqual(customListed.map((m) => ({ id: m.id, name: m.name, inputModalities: m.inputModalities })), [
@@ -667,8 +679,11 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.deepEqual(customResolved.reasoning.efforts.map((e) => e.id), ["low", "max"]);
     assert.equal(customResolved.reasoning.defaultEffort, "max");
 
-    const reset = await mistralRuntime.resetModelSettings({ provider: "mistral-subscription" });
-    assert.equal(reset.customized, false);
+    await mistralCtx.get("settings").mutate("dsh-subscription-management", [
+        { op: "unset", path: ["providers", "mistralSubscription", "groups", "mistral", "models"] }
+    ]);
+    for (const listener of volatileListeners) listener();
+    await new Promise((resolve) => setImmediate(resolve));
     const defaultListed = await adapterEntry.adapter.listModels("mistral-subscription");
     assert.equal(defaultListed.some((m) => m.id === "mistral-large-4"), true);
 }

@@ -2662,6 +2662,131 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
         //#region client/model-settings.js
 // Native-parity subscription model & provider editor mounted under settings.section.
+        // Uses DSH native remote.settings + remote.llm + existing auth/status (zero custom model RPCs).
+        const SETTINGS_NS = "dsh-subscription-management";
+        const NATIVE_PROVIDER_ROUTES = Object.freeze([
+            {
+                provider: "protocom-aggregate",
+                sectionKey: "protocom",
+                groupKey: "aggregate",
+                vendorId: "protocom",
+                vendorName: "Protocom",
+                defaultDisplayName: "Protocom Aggregate",
+                defaultBaseURL: "https://relay.protocom.org",
+                origin: "https://relay.protocom.org",
+                defaultProtocol: "chat-completions",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "protocom-codex",
+                sectionKey: "protocom",
+                groupKey: "codex",
+                vendorId: "protocom",
+                vendorName: "Protocom",
+                defaultDisplayName: "Protocom Codex",
+                defaultBaseURL: "https://relay.protocom.org",
+                origin: "https://relay.protocom.org",
+                defaultProtocol: "responses",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "protocom-stepfun",
+                sectionKey: "protocom",
+                groupKey: "stepfun",
+                vendorId: "protocom",
+                vendorName: "Protocom",
+                defaultDisplayName: "Protocom StepFun",
+                defaultBaseURL: "https://relay.protocom.org",
+                origin: "https://relay.protocom.org",
+                defaultProtocol: "responses",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "protocom-grok",
+                sectionKey: "protocom",
+                groupKey: "grok",
+                vendorId: "protocom",
+                vendorName: "Protocom",
+                defaultDisplayName: "Protocom Grok",
+                defaultBaseURL: "https://relay.protocom.org",
+                origin: "https://relay.protocom.org",
+                defaultProtocol: "chat-completions",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "opencode-go-sub",
+                sectionKey: "opencodeGo",
+                groupKey: "go",
+                vendorId: "opencode-go",
+                vendorName: "OpenCode Go",
+                defaultDisplayName: "OpenCode Go",
+                defaultBaseURL: "https://opencode.ai/zen/go",
+                origin: "https://opencode.ai",
+                defaultProtocol: "chat-completions",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "commandcode",
+                sectionKey: "commandcode",
+                groupKey: "cc",
+                vendorId: "commandcode",
+                vendorName: "Command Code",
+                defaultDisplayName: "Command Code",
+                defaultBaseURL: "https://api.commandcode.ai/provider",
+                origin: "https://api.commandcode.ai",
+                defaultProtocol: "chat-completions",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "clinepass",
+                sectionKey: "clinepass",
+                groupKey: "clinepass",
+                vendorId: "clinepass",
+                vendorName: "ClinePass",
+                defaultDisplayName: "ClinePass",
+                defaultBaseURL: "https://api.cline.bot/api/v1",
+                origin: "https://api.cline.bot",
+                defaultProtocol: "chat-completions",
+                supportedProtocols: ["chat-completions", "responses", "messages"]
+            },
+            {
+                provider: "claude-subscription",
+                sectionKey: "claudeSubscription",
+                groupKey: "claude",
+                vendorId: "claude",
+                vendorName: "Claude",
+                defaultDisplayName: "Claude Pro / Max",
+                defaultBaseURL: "https://api.anthropic.com",
+                origin: "https://api.anthropic.com",
+                defaultProtocol: "messages",
+                supportedProtocols: ["messages"]
+            },
+            {
+                provider: "codex-subscription",
+                sectionKey: "codexSubscription",
+                groupKey: "codex",
+                vendorId: "chatgpt",
+                vendorName: "ChatGPT",
+                defaultDisplayName: "ChatGPT Plus / Pro",
+                defaultBaseURL: "https://chatgpt.com/backend-api/codex",
+                origin: "https://chatgpt.com",
+                defaultProtocol: "responses",
+                supportedProtocols: ["responses"]
+            },
+            {
+                provider: "mistral-subscription",
+                sectionKey: "mistralSubscription",
+                groupKey: "mistral",
+                vendorId: "mistral",
+                vendorName: "Mistral",
+                defaultDisplayName: "Mistral Vibe",
+                defaultBaseURL: "https://api.mistral.ai",
+                origin: "https://api.mistral.ai",
+                defaultProtocol: "responses",
+                supportedProtocols: ["responses", "chat-completions"]
+            }
+        ]);
+        const NATIVE_PROVIDER_ROUTE_MAP = new Map(NATIVE_PROVIDER_ROUTES.map((route) => [route.provider, route]));
         const PROTOCOL_LABELS = Object.freeze({
             responses: "OpenAI Responses",
             "chat-completions": "OpenAI Chat Completions",
@@ -2673,6 +2798,110 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             user: "改写为用户消息"
         });
         const EFFORT_PRESETS = Object.freeze(["off", "low", "medium", "high", "max"]);
+
+        function unwrapRemoteResult(response, fallbackMessage = "远程服务调用失败") {
+            if (response !== null && typeof response === "object" && "ok" in response) {
+                if (response.ok === false) {
+                    throw new Error(response.error?.message ?? fallbackMessage);
+                }
+                return response.value;
+            }
+            return response;
+        }
+
+        function projectNativeModelProviders({ configurableProviders, settingsView, authVendors } = {}) {
+            const providersValue = settingsView?.value?.providers ?? {};
+            const ownConfigurable = Array.isArray(configurableProviders)
+                ? configurableProviders.filter((entry) => entry?.settingsNs === SETTINGS_NS && typeof entry?.provider === "string")
+                : [];
+            const routeEntries = ownConfigurable.length > 0
+                ? ownConfigurable.map((entry) => ({
+                    meta: NATIVE_PROVIDER_ROUTE_MAP.get(entry.provider),
+                    configurable: entry
+                })).filter((pair) => pair.meta !== undefined)
+                : NATIVE_PROVIDER_ROUTES.map((meta) => ({ meta, configurable: undefined }));
+            const validReplayModes = new Set(["keep", "drop", "user"]);
+            return routeEntries.map(({ meta, configurable }) => {
+                const section = providersValue?.[meta.sectionKey] ?? {};
+                const rawGroup = section?.groups?.[meta.groupKey] ?? {};
+                const vendorStatus = authVendors?.[meta.vendorId];
+                const isGrouped = vendorStatus?.method === "api-key-groups";
+                const configured = isGrouped
+                    ? vendorStatus?.groups?.[meta.groupKey]?.configured === true
+                    : vendorStatus?.configured === true;
+                const verified = isGrouped
+                    ? vendorStatus?.groups?.[meta.groupKey]?.verified === true
+                    : vendorStatus?.verified === true;
+                const rawDisplayName = typeof rawGroup.displayName === "string" && rawGroup.displayName.trim().length > 0
+                    ? rawGroup.displayName.trim()
+                    : (typeof configurable?.displayName === "string" && configurable.displayName.trim().length > 0
+                        ? configurable.displayName.trim()
+                        : meta.defaultDisplayName);
+                const protocol = typeof rawGroup.protocol === "string" && meta.supportedProtocols.includes(rawGroup.protocol)
+                    ? rawGroup.protocol
+                    : meta.defaultProtocol;
+                const customized = Array.isArray(rawGroup.models);
+                const models = customized ? rawGroup.models.map(cloneModelEntry) : [];
+                const streamIdleTimeoutMs = Number.isFinite(Number(section.streamIdleTimeoutMs)) && Number(section.streamIdleTimeoutMs) > 0
+                    ? Number(section.streamIdleTimeoutMs)
+                    : 300_000;
+                return {
+                    provider: meta.provider,
+                    familyNs: meta.sectionKey,
+                    sectionKey: meta.sectionKey,
+                    groupKey: meta.groupKey,
+                    vendorId: meta.vendorId,
+                    vendorName: meta.vendorName,
+                    configured,
+                    verified,
+                    enabled: rawGroup.enabled !== false,
+                    displayName: rawDisplayName,
+                    defaultDisplayName: meta.defaultDisplayName,
+                    baseURL: typeof section.baseURL === "string" && section.baseURL.length > 0 ? section.baseURL : meta.defaultBaseURL,
+                    defaultBaseURL: meta.defaultBaseURL,
+                    origin: meta.origin,
+                    allowCustomBaseURL: section.allowCustomBaseURL === true,
+                    protocol,
+                    supportedProtocols: meta.supportedProtocols,
+                    replayReasoning: rawGroup.replayReasoning === true,
+                    assistantTextReplay: validReplayModes.has(rawGroup.assistantTextReplay) ? rawGroup.assistantTextReplay : "keep",
+                    streamIdleTimeoutMs,
+                    customized,
+                    models
+                };
+            });
+        }
+
+        function buildSettingsMutateOps(draft, providerEntry) {
+            const sectionKey = providerEntry?.sectionKey ?? NATIVE_PROVIDER_ROUTE_MAP.get(draft?.provider)?.sectionKey;
+            const groupKey = providerEntry?.groupKey ?? NATIVE_PROVIDER_ROUTE_MAP.get(draft?.provider)?.groupKey;
+            if (!sectionKey || !groupKey) {
+                throw new Error(`未知的提供方路由：${String(draft?.provider ?? "")}`);
+            }
+            const baseURL = String(draft.baseURL ?? "").trim().replace(/\/+$/u, "").replace(/\/v1$/u, "");
+            const rawDisplayName = typeof draft.displayName === "string" ? draft.displayName.trim() : "";
+            const ops = [
+                { op: "set", path: ["providers", sectionKey, "baseURL"], value: baseURL },
+                { op: "set", path: ["providers", sectionKey, "allowCustomBaseURL"], value: draft.allowCustomBaseURL === true },
+                { op: "set", path: ["providers", sectionKey, "streamIdleTimeoutMs"], value: Math.round(Number(draft.streamIdleTimeoutMs)) },
+                { op: "set", path: ["providers", sectionKey, "groups", groupKey, "enabled"], value: draft.enabled !== false },
+                { op: "set", path: ["providers", sectionKey, "groups", groupKey, "protocol"], value: draft.protocol },
+                { op: "set", path: ["providers", sectionKey, "groups", groupKey, "replayReasoning"], value: draft.replayReasoning === true },
+                { op: "set", path: ["providers", sectionKey, "groups", groupKey, "assistantTextReplay"], value: draft.assistantTextReplay ?? "keep" }
+            ];
+            if (rawDisplayName.length === 0 || rawDisplayName === providerEntry?.defaultDisplayName) {
+                ops.push({ op: "unset", path: ["providers", sectionKey, "groups", groupKey, "displayName"] });
+            } else {
+                ops.push({ op: "set", path: ["providers", sectionKey, "groups", groupKey, "displayName"], value: rawDisplayName });
+            }
+            if (draft.customized === false) {
+                ops.push({ op: "unset", path: ["providers", sectionKey, "groups", groupKey, "models"] });
+            } else {
+                const serialized = serializeModelDraft(draft);
+                ops.push({ op: "set", path: ["providers", sectionKey, "groups", groupKey, "models"], value: serialized.models ?? [] });
+            }
+            return ops;
+        }
 
         function cloneModelEntry(model) {
             const rawEfforts = Array.isArray(model?.reasoning?.efforts)
@@ -2722,12 +2951,6 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 streamIdleTimeoutMs: Number.isFinite(Number(provider.streamIdleTimeoutMs)) && Number(provider.streamIdleTimeoutMs) > 0
                     ? Number(provider.streamIdleTimeoutMs)
                     : 300_000,
-                ...(provider.mistral ? {
-                    mistral: {
-                        injectCallSource: provider.mistral.injectCallSource !== false,
-                        onUnknownEntitlement: provider.mistral.onUnknownEntitlement === "inject" ? "inject" : "passthrough"
-                    }
-                } : {}),
                 customized: provider.customized === true,
                 models: Array.isArray(provider.models) ? provider.models.map(cloneModelEntry) : []
             };
@@ -2850,7 +3073,6 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 replayReasoning: draft.replayReasoning,
                 assistantTextReplay: draft.assistantTextReplay,
                 streamIdleTimeoutMs: Number(draft.streamIdleTimeoutMs),
-                ...(draft.mistral ? { mistral: draft.mistral } : {}),
                 customized: draft.customized,
                 ...(draft.customized ? {
                     models: draft.models.map((entry) => {
@@ -2952,7 +3174,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, react.createElement("span", { className: "dsh-dsm-switchThumb" }));
         }
 
-        function SubscriptionModelSettings({ rpc, embedded = false }) {
+        function SubscriptionModelSettings({ rpc, remote, getRemote, embedded = false }) {
             const [providers, setProviders] = react.useState([]);
             const [loading, setLoading] = react.useState(true);
             const [editingProvider, setEditingProvider] = react.useState(undefined);
@@ -2966,27 +3188,60 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const [discoverQuery, setDiscoverQuery] = react.useState("");
             const [discoverSelected, setDiscoverSelected] = react.useState(() => new Set());
             const dragModelIndex = react.useRef(undefined);
+            const settingsMetaRef = react.useRef(undefined);
 
-            const call = react.useCallback((endpoint, payload = {}) => {
-                if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
-                    return Promise.reject(new Error("订阅模型服务不可用"));
-                }
-                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapSubscriptionRpc);
-            }, [rpc]);
+            const resolveRemote = react.useCallback(
+                () => (typeof getRemote === "function" ? getRemote() : remote),
+                [getRemote, remote]
+            );
 
             const loadProviders = react.useCallback(async () => {
                 setLoading(true);
                 try {
-                    const result = await call("models/list", {});
-                    const rows = Array.isArray(result?.providers) ? result.providers : [];
+                    const liveRemote = resolveRemote();
+                    const statusPromise = rpc !== undefined && rpc !== null && typeof rpc.call === "function"
+                        ? rpc.call(ACCOUNT_CHANNEL, "auth/status", {}).then(unwrapSubscriptionRpc)
+                        : Promise.resolve({ vendors: {} });
+                    const describePromise = typeof liveRemote?.settings?.describe === "function"
+                        ? liveRemote.settings.describe().then((res) => unwrapRemoteResult(res, "读取 DSH 设置失败"))
+                        : Promise.resolve(undefined);
+                    const configurablePromise = typeof liveRemote?.llm?.listConfigurableProviders === "function"
+                        ? liveRemote.llm.listConfigurableProviders().then((res) => unwrapRemoteResult(res, "读取提供方目录失败"))
+                        : Promise.resolve(undefined);
+                    const [statusRes, described, configurableProviders] = await Promise.all([
+                        statusPromise,
+                        describePromise,
+                        configurablePromise
+                    ]);
+                    const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
+                    const settingsView = namespaces.find((entry) => entry?.ns === SETTINGS_NS)
+                        ?? namespaces.find((entry) => entry?.ns === `include:${SETTINGS_NS}`);
+                    settingsMetaRef.current = settingsView === undefined
+                        ? undefined
+                        : {
+                            ns: settingsView.ns,
+                            revision: settingsView.revision,
+                            writable: described?.writable !== false
+                        };
+                    const rows = projectNativeModelProviders({
+                        configurableProviders,
+                        settingsView,
+                        authVendors: statusRes?.vendors
+                    });
                     setProviders(rows);
-                    setError(undefined);
+                    if (typeof liveRemote?.settings?.describe !== "function") {
+                        setError("DSH 原生设置服务（remote.settings）不可用");
+                    } else {
+                        setError(undefined);
+                    }
+                    return rows;
                 } catch (cause) {
                     setError(cause?.message ?? "读取订阅模型配置失败");
+                    return undefined;
                 } finally {
                     setLoading(false);
                 }
-            }, [call]);
+            }, [rpc, resolveRemote]);
 
             react.useEffect(() => {
                 void loadProviders();
@@ -3038,6 +3293,21 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 setExpandedModels(new Set(nextDraft.models.length > 0 ? [0] : []));
                 setError(undefined);
                 setNotice(undefined);
+                const liveRemote = resolveRemote();
+                if (!providerEntry.customized && typeof liveRemote?.llm?.discoverModels === "function") {
+                    const targetProvider = providerEntry.provider;
+                    void liveRemote.llm.discoverModels(SETTINGS_NS, { provider: targetProvider })
+                        .then((res) => unwrapRemoteResult(res, "获取默认模型列表失败"))
+                        .then((rawModels) => {
+                            const models = Array.isArray(rawModels) ? rawModels.map(cloneModelEntry) : [];
+                            setDraft((prev) => {
+                                if (prev === undefined || prev.provider !== targetProvider || prev.customized) return prev;
+                                return { ...prev, models };
+                            });
+                            setExpandedModels((prev) => (prev.size === 0 && models.length > 0 ? new Set([0]) : prev));
+                        })
+                        .catch(() => { /* ignore optional default preview error */ });
+                }
             };
 
             const closeEditor = () => {
@@ -3107,18 +3377,29 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
             const handleDiscover = async (providerEntry) => {
                 if (draft === undefined || busyAction !== undefined) return;
+                const liveRemote = resolveRemote();
+                if (typeof liveRemote?.llm?.discoverModels !== "function") {
+                    setError("DSH 原生模型发现服务（remote.llm.discoverModels）不可用");
+                    return;
+                }
                 setBusyAction("discover");
                 setError(undefined);
                 setNotice(undefined);
                 try {
-                    const res = await call("models/discover", {
+                    const request = {
                         provider: providerEntry.provider,
-                        baseURL: draft.baseURL
-                    });
-                    const rawList = Array.isArray(res?.models) ? res.models : [];
+                        ...(typeof draft.baseURL === "string" && draft.baseURL.trim().length > 0
+                            ? { baseURL: draft.baseURL.trim() }
+                            : {})
+                    };
+                    const rawList = unwrapRemoteResult(
+                        await liveRemote.llm.discoverModels(SETTINGS_NS, request),
+                        "获取可用模型失败"
+                    );
+                    const list = Array.isArray(rawList) ? rawList : [];
                     const seenIds = new Set();
                     const discovered = [];
-                    for (const item of rawList) {
+                    for (const item of list) {
                         const entry = cloneModelEntry(item);
                         const id = entry.id.trim();
                         if (!id || seenIds.has(id)) continue;
@@ -3147,17 +3428,48 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
             const handleReset = async (providerEntry) => {
                 if (busyAction !== undefined) return;
+                const liveRemote = resolveRemote();
+                const meta = settingsMetaRef.current;
+                if (typeof liveRemote?.settings?.mutate !== "function" || meta === undefined) {
+                    setError("DSH 原生设置服务（remote.settings.mutate）不可用");
+                    return;
+                }
+                if (meta.writable === false) {
+                    setError("当前配置为只读，无法重置");
+                    return;
+                }
                 setBusyAction("reset");
                 setError(undefined);
                 setNotice(undefined);
                 try {
-                    const res = await call("models/reset", { provider: providerEntry.provider });
-                    const updated = res?.provider;
-                    if (updated !== undefined) {
-                        setProviders((prev) => prev.map((row) => (row.provider === updated.provider ? updated : row)));
-                        setDraft(modelDraftFromProvider(updated));
-                        setNotice("已恢复默认模型目录");
+                    unwrapRemoteResult(
+                        await liveRemote.settings.mutate(
+                            meta.ns,
+                            [{ op: "unset", path: ["providers", providerEntry.sectionKey, "groups", providerEntry.groupKey, "models"] }],
+                            meta.revision
+                        ),
+                        "恢复默认模型失败"
+                    );
+                    const updatedRows = await loadProviders();
+                    const updated = updatedRows?.find((row) => row.provider === providerEntry.provider) ?? {
+                        ...providerEntry,
+                        customized: false,
+                        models: []
+                    };
+                    let defaultModels = [];
+                    if (typeof liveRemote?.llm?.discoverModels === "function") {
+                        try {
+                            const rawModels = unwrapRemoteResult(
+                                await liveRemote.llm.discoverModels(SETTINGS_NS, { provider: providerEntry.provider }),
+                                "获取默认模型列表失败"
+                            );
+                            if (Array.isArray(rawModels)) defaultModels = rawModels.map(cloneModelEntry);
+                        } catch {
+                            defaultModels = [];
+                        }
                     }
+                    setDraft({ ...modelDraftFromProvider(updated), customized: false, models: defaultModels });
+                    setNotice("已恢复默认模型目录");
                 } catch (cause) {
                     setError(cause?.message ?? "恢复默认模型失败");
                 } finally {
@@ -3172,16 +3484,26 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     setError(validationError);
                     return;
                 }
+                const liveRemote = resolveRemote();
+                const meta = settingsMetaRef.current;
+                if (typeof liveRemote?.settings?.mutate !== "function" || meta === undefined) {
+                    setError("DSH 原生设置服务（remote.settings.mutate）不可用");
+                    return;
+                }
+                if (meta.writable === false) {
+                    setError("当前配置为只读，无法保存");
+                    return;
+                }
                 setBusyAction("save");
                 setError(undefined);
                 setNotice(undefined);
                 try {
-                    const res = await call("models/save", serializeModelDraft(draft));
-                    const updated = res?.provider;
-                    if (updated !== undefined) {
-                        setProviders((prev) => prev.map((row) => (row.provider === updated.provider ? updated : row)));
-                        setDraft(modelDraftFromProvider(updated));
-                    }
+                    const ops = buildSettingsMutateOps(draft, providerEntry);
+                    unwrapRemoteResult(
+                        await liveRemote.settings.mutate(meta.ns, ops, meta.revision),
+                        "保存失败"
+                    );
+                    await loadProviders();
                     setNotice("模型与提供方设置已保存");
                     setEditingProvider(undefined);
                     setDraft(undefined);
@@ -3454,25 +3776,6 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                                     value: draft.streamIdleTimeoutMs,
                                     onChange: (event) => updateDraft({ streamIdleTimeoutMs: event.currentTarget.value })
                                 }))),
-                        draft.mistral ? react.createElement("div", { className: "dsh-dsm-grid2" },
-                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
-                                react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "Vibe 额度池分流"),
-                                react.createElement(PillSwitch, {
-                                    checked: draft.mistral.injectCallSource === true,
-                                    label: "启用 Vibe 额度池分流",
-                                    onChange: (val) => updateDraft({ mistral: { ...draft.mistral, injectCallSource: val } })
-                                })),
-                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
-                                react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "额度探测失败策略"),
-                                react.createElement("select", {
-                                    className: "dsh-dsm-authInput",
-                                    value: draft.mistral.onUnknownEntitlement,
-                                    onChange: (event) => updateDraft({
-                                        mistral: { ...draft.mistral, onUnknownEntitlement: event.currentTarget.value }
-                                    })
-                                },
-                                react.createElement("option", { value: "passthrough" }, "安全透传（仅已验证账号走 Vibe 池）"),
-                                react.createElement("option", { value: "inject" }, "始终附带 vibe_code 标记")))) : null,
                         draft.protocol === "chat-completions" ? react.createElement("div", { className: "dsh-dsm-grid2" },
                             react.createElement("div", { className: "dsh-dsm-fieldGroup" },
                                 react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "回放推理过程"),
@@ -3683,7 +3986,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 renderDiscoverModal());
         }
 
-        function SubscriptionSettings({ rpc }) {
+        function SubscriptionSettings({ rpc, remote, getRemote }) {
             const [activeTab, setActiveTab] = react.useState("vendors");
             return react.createElement("section", { className: "dsh-dsm-settings", "data-dsh-plugin": name },
                 react.createElement("div", { className: "dsh-dsm-settingsHead" },
@@ -3707,7 +4010,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     }, "模型管理")),
                 activeTab === "vendors"
                     ? react.createElement(SubscriptionAuthSettings, { rpc, embedded: true })
-                    : react.createElement(SubscriptionModelSettings, { rpc, embedded: true }));
+                    : react.createElement(SubscriptionModelSettings, { rpc, remote, getRemote, embedded: true }));
         }
         //#endregion
 
@@ -3746,6 +4049,8 @@ const BALANCE_SLOT = "sidebar.footer.action";
                     if (slots === undefined || rpc === undefined) return false;
                     const modelDirectories = scope.get("modelDirectories")
                         ?? (typeof ctx.get === "function" ? ctx.get("modelDirectories") : undefined);
+                    const getRemote = () => scope.get("remote")
+                        ?? (typeof ctx.get === "function" ? ctx.get("remote") : undefined);
                     if (disposeBalance === undefined) {
                         disposeBalance = slots.inject(BALANCE_SLOT, () => slots.register({
                             name: BALANCE_SLOT,
@@ -3760,7 +4065,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                             id: "dsh-subscription-management-auth",
                             order: 17,
                             label: "订阅管理",
-                            inject: () => ({ rpc })
+                            inject: () => ({ rpc, getRemote })
                         }, SubscriptionSettings));
                     }
                     return true;
@@ -3849,6 +4154,9 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 modelDraftFromProvider,
                 reorderList,
                 mergeDiscoveredModels,
+                projectNativeModelProviders,
+                buildSettingsMutateOps,
+                unwrapRemoteResult,
                 filterVerifiedModelProviders,
                 filterDiscoveredModels,
                 applySelectedDiscoveredModels,

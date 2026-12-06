@@ -55,7 +55,6 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "host/subscriptions/usage/fetchers.js",
     "host/provider-runtime/index.js",
     "host/provider-runtime/custom-models.js",
-    "host/provider-runtime/model-settings.js",
     "host/provider-runtime/subscription-transport.js",
     "host/provider-runtime/subscription-oauth.js",
     "host/provider-runtime/mistral-gating.js",
@@ -94,12 +93,17 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     assert.equal(client.includes("SubscriptionModelSettings"), true, "subscription model settings component missing");
     assert.equal(client.includes("选择模型"), true, "model discovery picker modal missing");
     assert.equal(client.includes("更新列表"), true, "model discovery picker confirm action missing");
+    assert.equal(client.includes("discoverModels"), true, "DSH native remote.llm.discoverModels usage missing");
+    assert.equal(client.includes("mutate"), true, "DSH native remote.settings.mutate usage missing");
     assert.equal(client.includes(".dsh-dsm-"), true, "clean dsh-dsm CSS prefix missing");
     assert.equal(client.includes("dsh-uak-"), false, "legacy uak CSS prefix must stay removed");
     assert.equal(client.includes("__DSH_UAK_TEST__"), false, "legacy uak test hook must stay removed");
     assert.equal(client.includes("unwrapKimiRpc"), false, "legacy RPC helper name must stay removed");
     assert.equal(hostAccounts.includes('"/dsh-subscription-management"'), true, "Host must own the independent RPC channel");
-    assert.equal(hostAccounts.includes('"models/save"'), true, "Host must expose models/save RPC");
+    assert.equal(hostAccounts.includes('"models/list"'), false, "custom models/list RPC must stay removed");
+    assert.equal(hostAccounts.includes('"models/discover"'), false, "custom models/discover RPC must stay removed");
+    assert.equal(hostAccounts.includes('"models/save"'), false, "custom models/save RPC must stay removed");
+    assert.equal(hostAccounts.includes('"models/reset"'), false, "custom models/reset RPC must stay removed");
     assert.equal(hostCredentials.includes("UTILITY_APPEARANCE_KIT"), false, "legacy credential prefix must stay removed");
     assert.equal(hostCredentials.includes("parseKimiCredential"), false, "legacy credential parser name must stay removed");
     assert.equal(client.includes('"/utility-appearance-kit"'), false, "must not share another plugin RPC channel");

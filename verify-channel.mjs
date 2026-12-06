@@ -286,12 +286,12 @@ async function drive(route, request) {
         assert.equal(answered.status, 200, "the route must answer through a real cordis tree");
         assert.equal(answered.body.result.value.apiKey, "sk-cordis-path");
 
-        const noRuntimeModels = await drive(routes[0].handler, makeRequest({
+        const unknownEndpoint = await drive(routes[0].handler, makeRequest({
             url: `${CHANNEL}/models/list`,
             body: envelope("models/list", {})
         }));
-        assert.equal(noRuntimeModels.status, 200);
-        assert.equal(noRuntimeModels.body.result.ok, false);
+        assert.equal(unknownEndpoint.status, 200);
+        assert.equal(unknownEndpoint.body.result.ok, false, "no custom model RPC endpoints are exposed");
         await root.fiber.dispose();
     }
 }

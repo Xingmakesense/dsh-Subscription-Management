@@ -10,7 +10,6 @@ import {
     stripVariantId
 } from "./protocom-api.js";
 import { ManagedProviderAdapter } from "./custom-models.js";
-import { createModelSettingsService } from "./model-settings.js";
 import { commandCodeUsageView, openCodeUsageView, protocomUsageView } from "./telemetry-view.js";
 import { subscriptionVendor, vendorAllowsAutoModelSetup } from "../subscriptions/catalog.js";
 import { resolveVendorCredential, writeVendorCredential } from "../subscriptions/credentials.js";
@@ -398,7 +397,9 @@ export function installProviderRuntime(ctx, readConfig) {
     };
 
     const discoverForState = async (state, request, signal) => {
-        if (state.family.listingIsMembership === false) return registryDiscovery(state.family);
+        if (state.family.listingIsMembership === false || state.family.oauth === true) {
+            return registryDiscovery(state.family);
+        }
         const hooks = {
             baseURL: () => state.options().baseURL,
             resolveApiKey: async (provider) => {
@@ -463,17 +464,6 @@ export function installProviderRuntime(ctx, readConfig) {
         };
     });
 
-    const modelSettings = createModelSettingsService({
-        ctx,
-        states,
-        secrets,
-        discoverForState,
-        sync,
-        invalidateModels,
-        refreshDirectory,
-        settingsNs: SETTINGS_NS
-    });
-
     return Object.freeze({
         async attach(scope) {
             credentialScope = scope;
@@ -493,7 +483,6 @@ export function installProviderRuntime(ctx, readConfig) {
         currentGroup(vendorId) {
             return recentGroups.get(vendorId);
         },
-        familyForProvider,
-        ...modelSettings
+        familyForProvider
     });
 }
