@@ -1,5 +1,5 @@
         const BALANCE_SLOT = "sidebar.footer.action";
-        const AUTH_SETTINGS_SLOT = "settings.section";
+        const SETTINGS_SECTION_SLOT = "settings.section";
 
         function mountSubscription(ctx) {
             const connection = typeof ctx.get === "function" ? ctx.get("connection") : undefined;
@@ -7,9 +7,10 @@
             ctx.inject(["slots", "connection"], (scope) => {
                 let disposeBalance;
                 let disposeAuth;
+                let disposeModels;
                 const timers = [];
                 const install = () => {
-                    if (disposeBalance !== undefined && disposeAuth !== undefined) return true;
+                    if (disposeBalance !== undefined && disposeAuth !== undefined && disposeModels !== undefined) return true;
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -24,13 +25,22 @@
                         }, BalanceCard));
                     }
                     if (disposeAuth === undefined) {
-                        disposeAuth = slots.inject(AUTH_SETTINGS_SLOT, () => slots.register({
-                            name: AUTH_SETTINGS_SLOT,
+                        disposeAuth = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                            name: SETTINGS_SECTION_SLOT,
                             id: "dsh-subscription-management-auth",
                             order: 17,
                             label: "订阅认证",
                             inject: () => ({ rpc })
                         }, SubscriptionAuthSettings));
+                    }
+                    if (disposeModels === undefined) {
+                        disposeModels = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                            name: SETTINGS_SECTION_SLOT,
+                            id: "dsh-subscription-management-models",
+                            order: 18,
+                            label: "订阅模型",
+                            inject: () => ({ rpc })
+                        }, SubscriptionModelSettings));
                     }
                     return true;
                 };
@@ -41,6 +51,7 @@
                 }
                 return () => {
                     for (const timer of timers) clearTimeout(timer);
+                    try { disposeModels?.(); } catch { /* ignore */ }
                     try { disposeAuth?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };
@@ -71,7 +82,7 @@
         exports.inject = inject;
         exports.apply = apply;
         exports.Config = Config;
-        if (typeof globalThis !== "undefined" && globalThis.__DSH_UAK_TEST__ === true) {
+        if (typeof globalThis !== "undefined" && globalThis.__DSH_DSM_TEST__ === true) {
             exports.__test = {
                 normalizeOptions,
                 selectQuotaWindows,
@@ -81,7 +92,7 @@
                 monthQuotaInfo,
                 classifyQuotaError,
                 createQuotaController,
-                unwrapKimiRpc,
+                unwrapSubscriptionRpc,
                 normalizeDeepSeekBalance,
                 readDeepSeekBalance,
                 createDeepSeekController,
@@ -114,6 +125,11 @@
                 endedRunningSessions,
                 AUTO_REFRESH_INTERVAL_MS,
                 AUTO_REFRESH_TICK_MS,
-                shouldAutoRefresh
+                shouldAutoRefresh,
+                modelDraftFromProvider,
+                reorderList,
+                mergeDiscoveredModels,
+                validateModelDraft,
+                serializeModelDraft
             };
         }

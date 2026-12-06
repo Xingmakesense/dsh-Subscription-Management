@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-globalThis.__DSH_UAK_TEST__ = true;
+globalThis.__DSH_DSM_TEST__ = true;
 let captured;
 globalThis.window = {
     __ModuleLoader__: {
@@ -20,7 +20,7 @@ const {
     monthQuotaInfo,
     classifyQuotaError,
     createQuotaController,
-    unwrapKimiRpc,
+    unwrapSubscriptionRpc,
     normalizeDeepSeekBalance,
     readDeepSeekBalance,
     createDeepSeekController,
@@ -49,7 +49,12 @@ const {
     endedRunningSessions,
     AUTO_REFRESH_INTERVAL_MS,
     AUTO_REFRESH_TICK_MS,
-    shouldAutoRefresh
+    shouldAutoRefresh,
+    modelDraftFromProvider,
+    reorderList,
+    mergeDiscoveredModels,
+    validateModelDraft,
+    serializeModelDraft
 } = module.__test;
 
 // G. Independent enable switch and registration without unrelated features.
@@ -90,10 +95,12 @@ const {
     assert.deepEqual(disabled.slotKeys, []);
     const full = capture({ enabled: true });
     assert.deepEqual(full.injected, [["slots", "connection"]]);
-    assert.deepEqual(full.slotKeys, ["sidebar.footer.action", "settings.section"]);
+    assert.deepEqual(full.slotKeys, ["sidebar.footer.action", "settings.section", "settings.section"]);
     assert.ok(full.registrations.some((entry) => entry.id === "dsh-subscription-management-balance"));
     const auth = full.registrations.find((entry) => entry.id === "dsh-subscription-management-auth");
     assert.equal(auth.label, "订阅认证");
+    const models = full.registrations.find((entry) => entry.id === "dsh-subscription-management-models");
+    assert.equal(models.label, "订阅模型");
     const disconnected = capture({ enabled: true }, { connection: false });
     assert.deepEqual(disconnected.injected, []);
     assert.deepEqual(disconnected.slotKeys, []);
@@ -130,9 +137,9 @@ const {
     assert.equal(remainingPercentOf({ remainingPercent: 0 }), 0);
     assert.equal(formatResetAt("not-a-date"), "未提供");
     assert.notEqual(formatResetAt("2026-10-27T00:00:00.000Z"), "未提供");
-    assert.deepEqual(unwrapKimiRpc({ ok: true, value: 3 }), 3);
-    assert.deepEqual(unwrapKimiRpc({ authenticated: true }), { authenticated: true });
-    assert.throws(() => unwrapKimiRpc({ ok: false, error: { message: "denied" } }), /denied/);
+    assert.deepEqual(unwrapSubscriptionRpc({ ok: true, value: 3 }), 3);
+    assert.deepEqual(unwrapSubscriptionRpc({ authenticated: true }), { authenticated: true });
+    assert.throws(() => unwrapSubscriptionRpc({ ok: false, error: { message: "denied" } }), /denied/);
 
     const month = monthQuotaInfo(usage);
     assert.equal(month.percent, 50);
@@ -265,9 +272,9 @@ const {
         setItem: (key, value) => localValues.set(key, String(value)),
         removeItem: (key) => localValues.delete(key)
     };
-    localValues.set("utility-appearance-kit:subscription-active", JSON.stringify("glm"));
-    assert.equal(readActiveVendor(), "glm", "legacy JSON active vendor must still load");
-    localValues.set("utility-appearance-kit:subscription-active", "deepseek");
+    localValues.set("dsh-subscription-management:subscription-active", JSON.stringify("glm"));
+    assert.equal(readActiveVendor(), "glm", "stored JSON active vendor must load");
+    localValues.set("dsh-subscription-management:subscription-active", "deepseek");
     assert.equal(readActiveVendor(), undefined, "non-subscription models never become a vendor");
     const kimi = SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "kimi");
     assert.equal(safeVendorLoginUrl("https://www.kimi.com/code", kimi), "https://www.kimi.com/code");
@@ -616,14 +623,17 @@ const {
     };
 
     const empty = mount();
-    assert.equal(empty.registrations.length, 2, "the plugin must register the card and the settings section");
+    assert.equal(empty.registrations.length, 3, "the plugin must register the card and both settings sections");
     const card = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-balance");
     const settings = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-auth");
+    const modelsSection = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-models");
     assert.ok(card !== undefined && typeof card.component === "function");
     assert.ok(settings !== undefined && typeof settings.component === "function");
+    assert.ok(modelsSection !== undefined && typeof modelsSection.component === "function");
     card.component({ ...card.options.inject(true), useSessions: undefined });
     settings.component({ ...settings.options.inject() });
-    assert.ok(empty.created.some((node) => node.type === "section"), "both components must render a section root");
+    modelsSection.component({ ...modelsSection.options.inject() });
+    assert.ok(empty.created.some((node) => node.type === "section"), "components must render a section root");
 
     // SubscriptionAuthSettings state order: 1 order, 2 hidden, 3 draftOrder,
     // 4 draftHidden, 5 managing, 6 expanded, 7 pinned, 8 accounts, 9 summaries.
@@ -710,6 +720,67 @@ const {
     assert.deepEqual(crowded.slots.map((slot) => slot.label), alone.slots.map((slot) => slot.label));
     assert.equal(alone.title.includes("其他订阅"), false, "with a single vendor the hover text is unchanged");
     assert.equal(crowded.title.includes("其他订阅"), true, "other vendors are listed in the hover text");
+}
+
+// K. Native-parity subscription model editor pure helpers.
+{
+    const sampleProvider = {
+        provider: "mistral-subscription",
+        enabled: true,
+        displayName: "Mistral Vibe",
+        defaultDisplayName: "Mistral Vibe",
+        baseURL: "https://api.mistral.ai",
+        defaultBaseURL: "https://api.mistral.ai",
+        origin: "https://api.mistral.ai",
+        allowCustomBaseURL: false,
+        protocol: "responses",
+        supportedProtocols: ["responses", "chat-completions"],
+        replayReasoning: false,
+        assistantTextReplay: "keep",
+        streamIdleTimeoutMs: 300_000,
+        mistral: { injectCallSource: true, onUnknownEntitlement: "passthrough" },
+        customized: false,
+        models: [
+            {
+                id: "mistral-large-4",
+                name: "Mistral Large 4",
+                contextWindow: 1_048_576,
+                inputModalities: ["text", "image"],
+                reasoning: { enabled: true, efforts: [{ id: "low", name: "low" }, { id: "high", name: "high" }], defaultEffort: "high" }
+            }
+        ]
+    };
+    const draft = modelDraftFromProvider(sampleProvider);
+    assert.equal(draft.provider, "mistral-subscription");
+    assert.equal(draft.models[0].image, true);
+    assert.equal(draft.models[0].reasoningEnabled, true);
+    assert.equal(validateModelDraft(draft, sampleProvider), undefined);
+
+    const reordered = reorderList(["a", "b", "c"], 2, 0);
+    assert.deepEqual(reordered, ["c", "a", "b"]);
+
+    const merged = mergeDiscoveredModels(draft.models, [
+        { id: "mistral-large-4", name: "Large 4 Raw", contextWindow: 1_048_576, inputModalities: ["text", "image"] },
+        { id: "codestral-latest", name: "Codestral", contextWindow: 262_144, inputModalities: ["text"] }
+    ]);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].name, "Mistral Large 4", "existing model customization stays preserved during merge");
+    assert.equal(merged[1].id, "codestral-latest");
+
+    const serialized = serializeModelDraft({ ...draft, customized: true, models: merged });
+    assert.equal(serialized.models[0].reasoning.defaultEffort, "high");
+    assert.deepEqual(serialized.models[1].inputModalities, ["text"]);
+
+    assert.match(validateModelDraft({ ...draft, baseURL: "https://evil.example" }, sampleProvider), /非官方域名/);
+    assert.equal(validateModelDraft({ ...draft, allowCustomBaseURL: true, baseURL: "https://evil.example" }, sampleProvider), undefined);
+
+    // Regression: first-load permission/usage error must surface in card tooltip even when usage is undefined (M2).
+    const deniedMistralCard = balanceCardView(
+        { status: "error", vendor: "mistral", usage: undefined, error: "Mistral 接受了 API Key，但账号没有 see_org_inference_usage 权限" },
+        { status: "error" }
+    );
+    assert.deepEqual(deniedMistralCard.slots, []);
+    assert.equal(deniedMistralCard.title.includes("see_org_inference_usage"), true);
 }
 
 console.log("client subscription checks passed");

@@ -192,7 +192,7 @@ async function drive(route, request) {
     assert.equal(typeof route.handler, "function", "the route carries the RPC handler");
 
     process.env.DSH_PROFILE_DIR = `${process.cwd()}\\tmp\\verify-channel-profile`;
-    storage.set("UTILITY_APPEARANCE_KIT_KIMI_CREDENTIAL", JSON.stringify({ version: 1, kind: "api-key", secret: "sk-test-kimi" }));
+    storage.set(accountTest.vendorCredentialName("kimi"), JSON.stringify({ version: 1, kind: "api-key", secret: "sk-test-kimi" }));
     const answered = await drive(route.handler, makeRequest({
         url: `${CHANNEL}/auth/api-key/get`,
         body: envelope("auth/api-key/get", { vendor: "kimi" })
@@ -285,6 +285,13 @@ async function drive(route, request) {
         }));
         assert.equal(answered.status, 200, "the route must answer through a real cordis tree");
         assert.equal(answered.body.result.value.apiKey, "sk-cordis-path");
+
+        const noRuntimeModels = await drive(routes[0].handler, makeRequest({
+            url: `${CHANNEL}/models/list`,
+            body: envelope("models/list", {})
+        }));
+        assert.equal(noRuntimeModels.status, 200);
+        assert.equal(noRuntimeModels.body.result.ok, false);
         await root.fiber.dispose();
     }
 }

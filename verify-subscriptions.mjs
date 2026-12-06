@@ -5,6 +5,12 @@ import { createHandler } from "./host/accounts.js";
 import { subscriptionHandlerTest } from "./host/subscriptions/index.js";
 import { SUBSCRIPTION_VENDORS, vendorAllowsAutoModelSetup } from "./host/subscriptions/catalog.js";
 import {
+    ENTITLEMENT,
+    clearMistralEntitlementCache,
+    recordMistralBudget,
+    resolveMistralEntitlement
+} from "./host/provider-runtime/mistral-gating.js";
+import {
     credentialFromInput,
     credentialIsExpired,
     fingerprintCredential,
@@ -14,6 +20,7 @@ import {
 } from "./host/subscriptions/credentials.js";
 import {
     ensureFreshOAuth,
+    fetchSubscriptionUsage,
     parseAntigravityUsage,
     parseClaudeUsage,
     parseCodexUsage,
@@ -222,6 +229,9 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
     assert.equal(vibeOnly.summary.name, "Vibe Code 月度额度");
     assert.equal(vibeOnly.limits.length, 0);
     assert.equal(vibeOnly.summary.remainingPercent, 100);
+    const badPercent = parseMistralUsage({ vibe_budget: { initial_budget: 300, usage_percentage: "n/a", currency: "USD" } });
+    assert.equal(badPercent.summary.used, undefined, "malformed usage_percentage must not fabricate 0 used");
+    assert.equal(badPercent.summary.remainingPercent, undefined, "malformed usage_percentage must not fabricate 100%");
     assert.throws(() => parseMistralUsage({ vibe_budget: null }), /格式无效/);
 
     const kilo = parseKiloUsage([
@@ -609,6 +619,25 @@ globalThis.fetch = async (input, init = {}) => {
     const cancelStart = await mistralHandler("auth/login/start", { vendor: "mistral" });
     const cancelled = await mistralHandler("auth/login/cancel", { vendor: "mistral", id: cancelStart.value.id });
     assert.equal(cancelled.value.phase, "cancelled");
+
+    // Regression: HTTP 500 JSON from /v1/billing/budget must throw UPSTREAM and preserve cached VIBE entitlement (H1).
+    clearMistralEntitlementCache();
+    const mistralVendor = SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "mistral");
+    recordMistralBudget("sk-mistral-h1-guard", {
+        vibe_budget: { usage_percentage: 5, initial_budget: 300, currency: "USD" }
+    }, 200);
+    globalThis.fetch = async (input) => {
+        if (String(input) === "https://api.mistral.ai/v1/billing/budget") {
+            return json({ error: "temporary outage" }, 500);
+        }
+        throw new Error(`unexpected URL in H1 regression: ${input}`);
+    };
+    await assert.rejects(
+        () => fetchSubscriptionUsage(mistralVendor, { kind: "api-key", secret: "sk-mistral-h1-guard" }),
+        (err) => err?.code === "UPSTREAM"
+    );
+    const preserved = await resolveMistralEntitlement("sk-mistral-h1-guard");
+    assert.equal(preserved.state, ENTITLEMENT.VIBE);
 }
 
 rmSync(root, { recursive: true, force: true });

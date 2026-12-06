@@ -6,6 +6,7 @@
 - `client/quota.js`：窗口选择、布局、按 vendor 隔离的 RPC 状态机。
 - `client/balance-card.js`：卡片、模型跟随（`useSessions` + `modelDirectories`）和轮次结束刷新。
 - `client/quota-settings.js`：认证页、拖动排序、API 管理。
+- `client/model-settings.js`：独立「订阅模型」设置页，与 DSH 原生模型编辑器对齐（提供方配置、模型增删改排序、上下文、图片、推理档位与获取可用模型）。
 - `host/subscriptions/credentials.js`：Host 凭据、CLI 只读链接、验证指纹。
 - `host/subscriptions/kimi-oauth.js`：Kimi 设备授权状态机。
 - `host/subscriptions/mistral-signin.js`：Mistral Vibe PKCE 浏览器登录状态机。
@@ -13,7 +14,8 @@
 - `host/provider-runtime/`：DSH 原生 provider 注册、模型发现、额度服务与遥测投影；`protocom-api.js` 为上游 vendored 文件，作者许可证见同目录 `PROTOCOM-LICENSE`。
 - `host/provider-runtime/subscription-transport.js`：Claude / Codex / Mistral 共享 SSE 流式直连传输。
 - `host/provider-runtime/subscription-oauth.js`：Claude / ChatGPT(Codex) 订阅登录 provider。
-- `host/provider-runtime/mistral-gating.js` 与 `mistral-subscription.js`：Mistral Vibe 资格判定与零网关直连 provider（按 `vibe_budget` 注入 `metadata.call_source`，保留缓存前缀并发送 `x-affinity`）。
+- `host/provider-runtime/mistral-gating.js` 与 `mistral-subscription.js`：Mistral Vibe 资格判定（未知状态默认安全 `passthrough`）与零网关直连 provider（按 `vibe_budget` 注入 `metadata.call_source`，保留缓存前缀并发送 `x-affinity`）。
+- `host/provider-runtime/custom-models.js` 与 `model-settings.js`：按分组持久化自定义模型目录、`displayName`、`maxTokens`、输入模态与推理档位覆盖，通过 `settings.mutate` 热更新生效，无需改动上游 vendored 文件。
 - `host/accounts.js`：DeepSeek 余额与今日账本；Host RPC 前缀路由（`createAccountRoute`）与信封处理。
 - `subscriptions.json`：厂商目录唯一事实源，不得另写一份厂商清单。
 
@@ -37,7 +39,7 @@
 6. 初始化只发一次订阅请求；同厂商验证使用 `validationInFlight` 共享。自动刷新只允许卡片里那一个 60 秒 tick 的定时器：满 5 分钟、页面可见、没有请求在途才触发，手动刷新与轮次结束刷新必须重置窗口；不得恢复重复初始化、每厂商独立轮询或隐藏页轮询。
 7. 卡片上半部分来自订阅厂商，下半部分始终来自 DeepSeek；今日用量只使用本插件余额差账本。
 8. 秘密只由 Host 持久化，API 管理不得恢复 localStorage 明文 Key。
-9. 本项目不得重新引入滑条、峰谷、节假日或档位引擎；这些仍由 Utility-Appearance-Kit 维护。
+9. 本项目不得重新引入滑条、峰谷、节假日或档位计费引擎。
 10. 测试只能使用假凭据、临时目录和 HTTP fixture，禁止读取真实账户或调用真实厂商接口。
 11. 账户 RPC 只走公开接口：插件在 Host `webServer` 上注册自己的 `/dsh-subscription-management` 前缀路由，鉴权调用 `connection.requestRejection`，不得再读写 Connection 插件的 fiber 内部字段（`store`/`_store`/`inject`/`rpc.handle`）。cordis 4.1.0 已把 `Fiber.store` 改为 `committed`，旧写法会让注册静默失败、整条通道返回 HTTP 405。
 12. 鉴权只允许 fail-closed：`connection` 或 `requestRejection` 不可用时直接回 503，不得放行。

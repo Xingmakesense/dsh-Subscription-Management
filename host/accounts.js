@@ -6,12 +6,12 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cachePath, log, recordStatus } from "./status.js";
 import { requestJson } from "./subscriptions/http.js";
-import { createSubscriptionHandler, ok } from "./subscriptions/index.js";
+import { badRequest, createSubscriptionHandler, ok } from "./subscriptions/index.js";
 import { SUBSCRIPTION_VENDORS } from "./subscriptions/catalog.js";
 import {
-    KIMI_CREDENTIAL_NAME,
+    SUBSCRIPTION_CREDENTIAL_PREFIX,
     credentialTest,
-    parseKimiCredential,
+    parseSubscriptionCredential,
     vendorCredentialName
 } from "./subscriptions/credentials.js";
 import { usageTest } from "./subscriptions/usage.js";
@@ -218,10 +218,58 @@ async function sharedDeepseekSnapshot(ctx, scope) {
     return pending;
 }
 
+function safeModelSettingsError(error) {
+    const message = String(error?.message ?? error ?? "模型设置操作失败");
+    if (/bearer\s+\S+|cookie\s*:|sk-[a-z0-9_-]{8,}|access[_-]?token/iu.test(message)) {
+        return "模型设置操作失败，请检查凭据或配置后重试";
+    }
+    return message.slice(0, 300);
+}
+
 export function createHandler(ctx, scope, runtime) {
     const subscriptions = createSubscriptionHandler(scope, runtime);
     return async (endpoint, payload) => {
         if (endpoint === "deepseek") return ok(await sharedDeepseekSnapshot(ctx, scope));
+        if (endpoint === "models/list") {
+            if (typeof runtime?.listModelSettings !== "function") {
+                return badRequest("模型设置服务不可用");
+            }
+            try {
+                return ok({ providers: runtime.listModelSettings() });
+            } catch (error) {
+                return badRequest(safeModelSettingsError(error));
+            }
+        }
+        if (endpoint === "models/discover") {
+            if (typeof runtime?.discoverProviderModels !== "function") {
+                return badRequest("模型发现服务不可用");
+            }
+            try {
+                return ok(await runtime.discoverProviderModels(payload ?? {}));
+            } catch (error) {
+                return badRequest(safeModelSettingsError(error));
+            }
+        }
+        if (endpoint === "models/save") {
+            if (typeof runtime?.saveModelSettings !== "function") {
+                return badRequest("模型保存服务不可用");
+            }
+            try {
+                return ok({ provider: await runtime.saveModelSettings(payload ?? {}) });
+            } catch (error) {
+                return badRequest(safeModelSettingsError(error));
+            }
+        }
+        if (endpoint === "models/reset") {
+            if (typeof runtime?.resetModelSettings !== "function") {
+                return badRequest("模型重置服务不可用");
+            }
+            try {
+                return ok({ provider: await runtime.resetModelSettings(payload ?? {}) });
+            } catch (error) {
+                return badRequest(safeModelSettingsError(error));
+            }
+        }
         return subscriptions(endpoint, payload);
     };
 }
@@ -371,10 +419,10 @@ function connectionRejection(scope) {
 }
 
 export const accountTest = Object.freeze({
-    parseKimiCredential,
+    parseSubscriptionCredential,
     recordTodayUsage,
     accountBalanceFromWallets,
-    KIMI_CREDENTIAL_NAME,
+    SUBSCRIPTION_CREDENTIAL_PREFIX,
     SUBSCRIPTION_VENDORS,
     vendorCredentialName,
     createHandler,

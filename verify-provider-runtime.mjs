@@ -4,6 +4,8 @@ import {
     ENTITLEMENT,
     clearMistralEntitlementCache,
     entitlementOf,
+    recordMistralBudget,
+    resolveMistralEntitlement,
     shouldInjectCallSource,
     vibeRemaining
 } from "./host/provider-runtime/mistral-gating.js";
@@ -344,8 +346,34 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.equal(shouldInjectCallSource(eApiOnly.state), false);
     assert.equal(entitlementOf({ vibe_budget: { initial_budget: 0 }, api_budget: { initial_budget: 30 } }, 200).state, ENTITLEMENT.API_ONLY);
     assert.equal(entitlementOf({}, 403).state, ENTITLEMENT.UNKNOWN);
-    assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "inject"), true);
+    assert.equal(entitlementOf({ error: "err" }, 500).state, ENTITLEMENT.UNKNOWN, "5xx JSON must be UNKNOWN");
+    assert.equal(entitlementOf({ message: "rate" }, 429).state, ENTITLEMENT.UNKNOWN, "429 JSON must be UNKNOWN");
+    assert.equal(entitlementOf({ error: "unauth" }, 401).state, ENTITLEMENT.UNKNOWN, "401 JSON must be UNKNOWN");
+    assert.equal(entitlementOf({}, 200).state, ENTITLEMENT.UNKNOWN, "empty 200 JSON must be UNKNOWN");
+
+    // Numeric strings in budget fields must parse identically to usage/common.js (M1).
+    const stringBudget = entitlementOf({
+        vibe_budget: { initial_budget: "300", usage_percentage: "10", currency: "USD" }
+    }, 200);
+    assert.equal(stringBudget.state, ENTITLEMENT.VIBE);
+    assert.equal(stringBudget.vibeLimit, 300);
+    assert.equal(stringBudget.vibeUsed, 30);
+
+    // Failed/empty budget reads must never overwrite a valid cached VIBE entitlement (H1).
+    clearMistralEntitlementCache();
+    recordMistralBudget("h1-vibe-key", vibeBudget, 200);
+    recordMistralBudget("h1-vibe-key", { message: "err" }, 500);
+    recordMistralBudget("h1-vibe-key", { message: "rate" }, 429);
+    recordMistralBudget("h1-vibe-key", {}, 200);
+    recordMistralBudget("h1-vibe-key", { message: "forbidden" }, 403);
+    globalThis.fetch = async () => { throw new Error("cached entitlement must not refetch"); };
+    const cachedVibe = await resolveMistralEntitlement("h1-vibe-key");
+    assert.equal(cachedVibe.state, ENTITLEMENT.VIBE);
+    assert.equal(cachedVibe.vibeLimit, 300);
+
+    assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN), false, "unknown state defaults to fail-closed passthrough");
     assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "passthrough"), false);
+    assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "inject"), true);
 
     const MISTRAL_RESPONSES_SSE = [
         'data: {"type":"response.created","response":{"id":"r1","model":"mistral-large-4"}}\n\n',
@@ -411,13 +439,48 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     const mistralWrites = [];
     const mistralDirectories = [];
     const mistralAdapters = [];
+    let currentConfig = {
+        enabled: true,
+        providers: {
+            mistralSubscription: {
+                groups: {
+                    mistral: { enabled: true, protocol: currentProtocol }
+                }
+            }
+        }
+    };
     const mistralCtx = {
         logger: { warn() {} },
-        get(key) { return key === "settings" ? { async mutate(_ns, ops) { mistralWrites.push(...ops); } } : undefined; },
+        get(key) {
+            if (key !== "settings") return undefined;
+            return {
+                async mutate(_ns, ops) {
+                    mistralWrites.push(...ops);
+                    const next = structuredClone(currentConfig);
+                    for (const op of ops) {
+                        let target = next;
+                        for (let i = 0; i < op.path.length - 1; i += 1) {
+                            const seg = op.path[i];
+                            if (target[seg] === undefined || typeof target[seg] !== "object") target[seg] = {};
+                            target = target[seg];
+                        }
+                        const leaf = op.path.at(-1);
+                        if (op.op === "set") target[leaf] = op.value;
+                        else if (op.op === "unset") delete target[leaf];
+                    }
+                    currentConfig = next;
+                }
+            };
+        },
         effect(callback) { return callback(); },
         on() { return () => {}; },
         llm: {
-            registerConfigurableProviders(entries) { mistralDirectories.push(...entries); return () => {}; },
+            registerConfigurableProviders(entries) {
+                const handle = () => {};
+                mistralDirectories.push(...entries);
+                handle.replace = (next) => { mistralDirectories.splice(0, mistralDirectories.length, ...next); };
+                return handle;
+            },
             registerModelDiscovery() { return () => {}; },
             registerAdapter(routes, adapter) {
                 const entry = { routes: [...routes], adapter };
@@ -429,19 +492,27 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
         }
     };
     const mistralRuntime = installProviderRuntime(mistralCtx, () => ({
-        enabled: true,
+        ...currentConfig,
         providers: {
+            ...currentConfig.providers,
             mistralSubscription: {
+                ...currentConfig.providers.mistralSubscription,
                 groups: {
-                    mistral: { enabled: true, protocol: currentProtocol }
+                    ...currentConfig.providers.mistralSubscription.groups,
+                    mistral: {
+                        ...currentConfig.providers.mistralSubscription.groups.mistral,
+                        protocol: currentProtocol
+                    }
                 }
             }
         }
     }));
     await mistralRuntime.attach(mistralScope);
 
-    assert.equal(mistralDirectories.some((entry) => entry.provider === "mistral-subscription"), true,
-        "Mistral Vibe must register as a configurable native provider");
+    const mistralDir = mistralDirectories.find((entry) => entry.provider === "mistral-subscription");
+    assert.ok(mistralDir !== undefined, "Mistral Vibe must register as a configurable native provider");
+    assert.equal(mistralDir.declared, false, "built-in routes declare declared: false");
+    assert.equal("defaultBaseURL" in mistralDir, false, "non-standard defaultBaseURL must not be emitted");
     assert.equal(mistralWrites.some((op) => op.path.join(".") === "providers.mistralSubscription.groups.mistral.enabled" && op.value === true), true);
     assert.equal(mistralWrites.some((op) => op.path.join(".") === "providers.mistralSubscription.visionModels.mistral-large-4" && op.value === true), true);
 
@@ -514,6 +585,59 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
         resolveApiKey: async () => "vibe-key"
     });
     assert.deepEqual(discovered.map((m) => m.id), ["mistral-large-4"]);
+
+    // Model settings service: list, discover, save custom catalog & displayName, resolve, and reset.
+    const listBefore = mistralRuntime.listModelSettings();
+    const mistralEntry = listBefore.find((entry) => entry.provider === "mistral-subscription");
+    assert.ok(mistralEntry !== undefined);
+    assert.equal(mistralEntry.mistral.onUnknownEntitlement, "passthrough");
+    assert.equal(mistralEntry.customized, false);
+
+    const discoveredForUi = await mistralRuntime.discoverProviderModels({ provider: "mistral-subscription" });
+    assert.deepEqual(discoveredForUi.models.map((m) => m.id), ["mistral-large-4"]);
+
+    const saved = await mistralRuntime.saveModelSettings({
+        provider: "mistral-subscription",
+        enabled: true,
+        displayName: "Mistral Custom",
+        baseURL: "https://api.mistral.ai",
+        allowCustomBaseURL: false,
+        protocol: "chat-completions",
+        mistral: { injectCallSource: true, onUnknownEntitlement: "passthrough" },
+        customized: true,
+        models: [
+            {
+                id: "my-custom-vibe-model",
+                name: "My Custom Vibe",
+                contextWindow: 131_072,
+                maxTokens: 16_384,
+                inputModalities: ["text"],
+                reasoning: {
+                    enabled: true,
+                    efforts: [{ id: "low", name: "low" }, { id: "max", name: "max" }],
+                    defaultEffort: "max"
+                }
+            }
+        ]
+    });
+    assert.equal(saved.customized, true);
+    assert.equal(saved.displayName, "Mistral Custom");
+    assert.equal(mistralDirectories.find((entry) => entry.provider === "mistral-subscription")?.displayName, "Mistral Custom");
+    const customListed = await adapterEntry.adapter.listModels("mistral-subscription");
+    assert.deepEqual(customListed.map((m) => ({ id: m.id, name: m.name, inputModalities: m.inputModalities })), [
+        { id: "my-custom-vibe-model", name: "My Custom Vibe", inputModalities: ["text"] }
+    ]);
+    const customResolved = await adapterEntry.adapter.resolveModel("mistral-subscription", "my-custom-vibe-model");
+    assert.equal(customResolved.context.contextWindow, 131_072);
+    assert.equal(customResolved.defaultMaxTokens, 16_384);
+    assert.deepEqual(customResolved.inputModalities, ["text"]);
+    assert.deepEqual(customResolved.reasoning.efforts.map((e) => e.id), ["low", "max"]);
+    assert.equal(customResolved.reasoning.defaultEffort, "max");
+
+    const reset = await mistralRuntime.resetModelSettings({ provider: "mistral-subscription" });
+    assert.equal(reset.customized, false);
+    const defaultListed = await adapterEntry.adapter.listModels("mistral-subscription");
+    assert.equal(defaultListed.some((m) => m.id === "mistral-large-4"), true);
 }
 
 console.log("provider runtime checks passed");

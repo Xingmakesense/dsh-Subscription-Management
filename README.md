@@ -1,6 +1,6 @@
 # dsh-Subscription-Management
 
-> 版本 `1.4.1` · 需要 DSH `>= 0.2.1-rc.2`
+> 版本 `1.5.0` · 需要 DSH `>= 0.2.1-rc.2`
 
 DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 
@@ -23,6 +23,7 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 - 余额与今日用量来自 DeepSeek 官方余额接口或 DSH `deepseekAccount`，今日用量由插件自己的余额差账本计算。
 - **卡片布局保持原样**：仍然只显示当前模型对应厂商的三个窗口与横条；其余已配置厂商的额度写在同一张卡片的悬停提示里（“其他订阅：…”）。认证成功后卡片立刻切换到该厂商并刷新额度，不需要等 5 分钟。
 - 设置页“订阅认证”一行一个厂商，常态收起，悬停或点击展开账户卡；管理模式可拖动显示/隐藏并保存。
+- 设置页“订阅模型”可直接对插件挂载的直连提供方（`claude-subscription`、`codex-subscription`、`mistral-subscription`、Protocom 等）编辑显示名称、API 地址、API 协议、Vibe 额度分流策略以及模型目录（拖动排序、增删模型、上下文窗口、最大输出 token、输入类型与推理档位、一键获取可用模型与恢复默认），保存即热更新生效，无需手动修改 `cordis.patch.yml`。
 - 认证、额度与 RPC 全部使用插件自己的 `/dsh-subscription-management` 前缀和 `dsh-subscription-management:auth` 事件，不占用其他插件的接口。
 
 ## 官方订阅：API Key 与控制台

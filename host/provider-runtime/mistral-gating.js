@@ -29,7 +29,10 @@ function keyHash(apiKey) {
 }
 
 function nonNegativeNumber(value) {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
+    if (typeof value !== "string" || value.trim().length === 0) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 }
 
 function budgetLimit(bucket) {
@@ -48,16 +51,24 @@ function budgetUsed(bucket) {
 /**
  * Derive Vibe entitlement from a `GET /v1/billing/budget` response.
  *
+ * Only HTTP 2xx payloads with at least one parsed budget pool classify into
+ * `VIBE` or `API_ONLY`; any non-2xx status (401/403/429/5xx) or empty/unparseable
+ * response degrades to `UNKNOWN` so transient failures never poison the pool gate.
+ *
  * @param {unknown} payload
  * @param {number} status
  * @returns {{ state: string, vibeLimit: number | null, vibeUsed: number | null, apiLimit: number | null, currency: string | undefined }}
  */
 export function entitlementOf(payload, status = 200) {
-    if (status === 403 || payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    if (!Number.isInteger(status) || status < 200 || status >= 300
+        || payload === null || typeof payload !== "object" || Array.isArray(payload)) {
         return { state: ENTITLEMENT.UNKNOWN, vibeLimit: null, vibeUsed: null, apiLimit: null, currency: undefined };
     }
     const vibeLimit = budgetLimit(payload.vibe_budget);
     const apiLimit = budgetLimit(payload.api_budget);
+    if (vibeLimit === null && apiLimit === null) {
+        return { state: ENTITLEMENT.UNKNOWN, vibeLimit: null, vibeUsed: null, apiLimit: null, currency: undefined };
+    }
     const currencyRaw = payload.vibe_budget?.currency ?? payload.api_budget?.currency;
     const currency = typeof currencyRaw === "string" && currencyRaw.trim().length > 0
         ? currencyRaw.trim().toUpperCase()
@@ -83,10 +94,13 @@ export function entitlementOf(payload, status = 200) {
 /**
  * Whether `metadata.call_source` should be injected for a resolved entitlement state.
  *
+ * Defaults to fail-closed `"passthrough"` when state is `unknown` so pure Studio /
+ * API keys are never misrouted into the Vibe pool on probe failure or HTTP 403.
+ *
  * @param {string} state
- * @param {"inject"|"passthrough"} onUnknown
+ * @param {"passthrough"|"inject"} onUnknown
  */
-export function shouldInjectCallSource(state, onUnknown = "inject") {
+export function shouldInjectCallSource(state, onUnknown = "passthrough") {
     if (state === ENTITLEMENT.VIBE) return true;
     if (state === ENTITLEMENT.API_ONLY) return false;
     return onUnknown === "inject";
@@ -160,7 +174,7 @@ export async function resolveMistralEntitlement(
                 payload = null;
             }
             const parsed = entitlementOf(payload, response.status);
-            if (response.ok || response.status === 403) {
+            if ((response.ok && parsed.state !== ENTITLEMENT.UNKNOWN) || response.status === 403) {
                 setCachedEntitlement(hash, parsed, Date.now());
             }
             return parsed;

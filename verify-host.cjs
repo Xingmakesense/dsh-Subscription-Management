@@ -29,9 +29,9 @@ async function main() {
     assert(usage.limits[0].remainingPercent === 90, "5h remaining is derived from real counters");
     same(usage.limits[1].window, { duration: 1, unit: "month" });
     assert(usage.extraUsage.monthlyUsedCents === 2345, "booster money stays in cents");
-    assert(__test.parseKimiCredential('{"type":"api_key","key":"abc"}').type === "api_key");
-    assert(__test.parseKimiCredential('{"type":"oauth","access":"a","refresh":"r","expires":1}').type === "oauth");
-    assert(__test.parseKimiCredential("not-json") === undefined);
+    assert(__test.parseSubscriptionCredential('{"type":"api_key","key":"abc"}').type === "api_key");
+    assert(__test.parseSubscriptionCredential('{"type":"oauth","access":"a","refresh":"r","expires":1}').type === "oauth");
+    assert(__test.parseSubscriptionCredential("not-json") === undefined);
 
     const wallet = __test.accountBalanceFromWallets({
         status: "ready",

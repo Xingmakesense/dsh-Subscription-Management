@@ -22,12 +22,12 @@
  */
 import {
     ANTHROPIC_VERSION,
-    ProtocomAdapter,
     serializeMessagesRequest,
     serializeResponsesRequest,
     translateMessages,
     translateResponses
 } from "./protocom-api.js";
+import { ManagedProviderAdapter } from "./custom-models.js";
 import { NO_RETRY_POLICY, postSubscriptionStream } from "./subscription-transport.js";
 
 /** Claude Code stamps this exact prefix; the consumer OAuth grant is scoped to it. */
@@ -152,7 +152,7 @@ export function claudeSystemBlocks(serializedSystem) {
 }
 
 /** Claude subscription transport: Messages wire with a consumer OAuth token. */
-export class ClaudeSubscriptionAdapter extends ProtocomAdapter {
+export class ClaudeSubscriptionAdapter extends ManagedProviderAdapter {
     providerRetryPolicy() {
         return NO_RETRY_POLICY;
     }
@@ -201,7 +201,7 @@ export class ClaudeSubscriptionAdapter extends ProtocomAdapter {
  * Same body shape as `/v1/responses`; the differences are the base URL, the
  * account header and the Codex-only request flags.
  */
-export class CodexSubscriptionAdapter extends ProtocomAdapter {
+export class CodexSubscriptionAdapter extends ManagedProviderAdapter {
     providerRetryPolicy() {
         return NO_RETRY_POLICY;
     }

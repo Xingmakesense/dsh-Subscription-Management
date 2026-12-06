@@ -11,7 +11,6 @@
  */
 import { LlmError } from "@deepseek-ai/dsh-llm";
 import {
-    ProtocomAdapter,
     acceptsImages,
     displayNameWithContext,
     endpointOrigin,
@@ -22,6 +21,7 @@ import {
     translateChatCompletions,
     translateResponses
 } from "./protocom-api.js";
+import { ManagedProviderAdapter } from "./custom-models.js";
 import { NO_RETRY_POLICY, postSubscriptionStream } from "./subscription-transport.js";
 import {
     MISTRAL_CALL_SOURCE,
@@ -214,31 +214,19 @@ export async function discoverMistralModels(request, signal, hooks) {
     }));
 }
 
-function hasImageBlock(messages) {
-    return Array.isArray(messages) && messages.some((message) =>
-        Array.isArray(message?.content) && message.content.some((block) => block?.type === "image"));
-}
-
 /**
  * Direct Mistral Vibe adapter:
  * - Zero local gateway; talks directly to `https://api.mistral.ai`
  * - Injects `metadata.call_source = "vibe_code"` ONLY when Vibe entitlement is eligible
  * - Sends `x-affinity` per session without mutating prompt blocks or system prefix
  */
-export class MistralSubscriptionAdapter extends ProtocomAdapter {
+export class MistralSubscriptionAdapter extends ManagedProviderAdapter {
     #cachedListing = undefined;
     #listingInFlight = undefined;
     #visionByModel = new Map();
 
     providerRetryPolicy() {
         return NO_RETRY_POLICY;
-    }
-
-    async resolveRequestImages(options, model) {
-        if (hasImageBlock(options?.messages) && !this.inputModalitiesFor(model).includes("image")) {
-            throw new LlmError(`${this.family().label} model "${model}" does not accept image input.`, "UNSUPPORTED_CONTENT");
-        }
-        return super.resolveRequestImages(options, model);
     }
 
     invalidateListings() {
@@ -275,6 +263,8 @@ export class MistralSubscriptionAdapter extends ProtocomAdapter {
     }
 
     inputModalitiesFor(upstreamId) {
+        const custom = this.customInputModalitiesFor(upstreamId);
+        if (custom !== undefined) return custom;
         const declared = this.config.options().visionModels;
         if (declared?.has(upstreamId)) {
             return declared.get(upstreamId) ? ["text", "image"] : ["text"];
@@ -312,7 +302,7 @@ export class MistralSubscriptionAdapter extends ProtocomAdapter {
         const projected = messages === options.messages ? options : { ...options, messages: [...messages] };
         const section = this.config.rawSection?.() ?? {};
         const injectEnabled = section.injectCallSource !== false;
-        const onUnknown = section.onUnknownEntitlement === "passthrough" ? "passthrough" : "inject";
+        const onUnknown = section.onUnknownEntitlement === "inject" ? "inject" : "passthrough";
 
         let injectCallSource = false;
         if (injectEnabled) {

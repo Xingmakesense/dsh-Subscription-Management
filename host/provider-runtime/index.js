@@ -5,11 +5,12 @@ import {
     CommandCodeAccountService,
     FAMILIES,
     GoUsageService,
-    ProtocomAdapter,
     discoverModels,
     resolveAdapterOptions,
     stripVariantId
 } from "./protocom-api.js";
+import { ManagedProviderAdapter } from "./custom-models.js";
+import { createModelSettingsService } from "./model-settings.js";
 import { commandCodeUsageView, openCodeUsageView, protocomUsageView } from "./telemetry-view.js";
 import { subscriptionVendor, vendorAllowsAutoModelSetup } from "../subscriptions/catalog.js";
 import { resolveVendorCredential, writeVendorCredential } from "../subscriptions/credentials.js";
@@ -39,8 +40,8 @@ const ADAPTER_CLASSES = new Map([
 /** Every family this plugin mounts: relay families, OAuth subscriptions, and Mistral Vibe. */
 export const ALL_FAMILIES = Object.freeze([...FAMILIES, ...OAUTH_FAMILIES, MISTRAL_SUBSCRIPTION]);
 
-/** Keep the author's wire adapter but disable retries on these routes. */
-class SubscriptionAdapter extends ProtocomAdapter {
+/** Keep the author's wire adapter with custom model support and no retries. */
+class SubscriptionAdapter extends ManagedProviderAdapter {
     providerRetryPolicy() {
         return NO_RETRY_POLICY;
     }
@@ -141,6 +142,7 @@ export function installProviderRuntime(ctx, readConfig) {
                 return cachedOptions;
             }
             const groups = {};
+            const mergedVision = { ...(section.visionModels ?? {}) };
             for (const key of family.keys) {
                 const native = section.groups?.[key] ?? {};
                 const hasKey = configured.has(key);
@@ -150,8 +152,15 @@ export function installProviderRuntime(ctx, readConfig) {
                     apiKey: hasKey ? family.keyRef(key) : undefined,
                     apiKeys: []
                 };
+                if (Array.isArray(native.models)) {
+                    for (const model of native.models) {
+                        if (typeof model?.id === "string" && model.id.trim().length > 0 && Array.isArray(model.inputModalities)) {
+                            mergedVision[model.id.trim()] = model.inputModalities.includes("image");
+                        }
+                    }
+                }
             }
-            cachedOptions = resolveAdapterOptions({ ...section, groups }, family);
+            cachedOptions = resolveAdapterOptions({ ...section, visionModels: mergedVision, groups }, family);
             cachedSection = section;
             cachedSecrets = configured;
             return cachedOptions;
@@ -388,41 +397,81 @@ export function installProviderRuntime(ctx, readConfig) {
         }
     };
 
-    ctx.effect(() => {
-        const directory = ctx.llm.registerConfigurableProviders([...states.values()].flatMap((state) =>
-            state.family.keys.map((key) => ({
+    const discoverForState = async (state, request, signal) => {
+        if (state.family.listingIsMembership === false) return registryDiscovery(state.family);
+        const hooks = {
+            baseURL: () => state.options().baseURL,
+            resolveApiKey: async (provider) => {
+                const key = state.family.groupOf(provider);
+                return key === undefined ? undefined : secrets.get(state.family.ns)?.get(key);
+            }
+        };
+        if (state.family.ns === MISTRAL_SUBSCRIPTION.ns) {
+            return discoverMistralModels(request, signal, hooks);
+        }
+        return discoverModels(request, signal, hooks);
+    };
+
+    const directoryEntries = () => [...states.values()].flatMap((state) => {
+        const section = state.rawSection() ?? {};
+        return state.family.keys.map((key) => {
+            const customName = section.groups?.[key]?.displayName;
+            const displayName = typeof customName === "string" && customName.trim().length > 0
+                ? customName.trim()
+                : (state.family.defaults[key]?.displayName ?? key);
+            return {
                 provider: state.family.providerOf(key),
-                displayName: state.family.defaults[key]?.displayName ?? key,
+                displayName,
                 settingsNs: SETTINGS_NS,
                 settingsPath: ["providers", state.family.sectionKey, "groups", key],
-                defaultBaseURL: state.family.baseURL
-            }))
-        ));
+                declared: false
+            };
+        });
+    });
+
+    let directoryHandle;
+    let directorySignature = "";
+    const refreshDirectory = () => {
+        if (directoryHandle === undefined) return;
+        const next = directoryEntries();
+        const sig = JSON.stringify(next.map((entry) => [entry.provider, entry.displayName]));
+        if (sig === directorySignature) return;
+        directorySignature = sig;
+        directoryHandle.replace?.(next);
+    };
+
+    ctx.effect(() => {
+        const initial = directoryEntries();
+        directorySignature = JSON.stringify(initial.map((entry) => [entry.provider, entry.displayName]));
+        const directory = ctx.llm.registerConfigurableProviders(initial);
+        directoryHandle = directory;
         const discovery = ctx.llm.registerModelDiscovery(SETTINGS_NS, async (request, signal) => {
             const state = states.get(familyForRequest(request, FAMILIES[0]).ns);
-            if (state.family.listingIsMembership === false) return registryDiscovery(state.family);
-            const hooks = {
-                baseURL: () => state.options().baseURL,
-                resolveApiKey: async (provider) => {
-                    const key = state.family.groupOf(provider);
-                    return key === undefined ? undefined : secrets.get(state.family.ns)?.get(key);
-                }
-            };
-            if (state.family.ns === MISTRAL_SUBSCRIPTION.ns) {
-                return discoverMistralModels(request, signal, hooks);
-            }
-            return discoverModels(request, signal, hooks);
+            return discoverForState(state, request, signal);
         });
         const offVolatile = ctx.on("loader/volatile-update", () => {
             invalidateModels();
+            refreshDirectory();
             void sync().catch((error) => ctx.logger?.warn?.(`dsh-subscription-management: route sync failed: ${error?.message ?? error}`));
         });
         return () => {
+            directoryHandle = undefined;
             offVolatile?.();
             discovery();
             directory();
             for (const state of states.values()) state.registration?.();
         };
+    });
+
+    const modelSettings = createModelSettingsService({
+        ctx,
+        states,
+        secrets,
+        discoverForState,
+        sync,
+        invalidateModels,
+        refreshDirectory,
+        settingsNs: SETTINGS_NS
     });
 
     return Object.freeze({
@@ -444,6 +493,7 @@ export function installProviderRuntime(ctx, readConfig) {
         currentGroup(vendorId) {
             return recentGroups.get(vendorId);
         },
-        familyForProvider
+        familyForProvider,
+        ...modelSettings
     });
 }

@@ -1,9 +1,8 @@
         // Subscription authentication, account summaries, and visible/hidden vendor management.
         const TERMINAL_AUTH_PHASES = new Set(["authenticated", "failed", "cancelled", "expired"]);
-        const SUBSCRIPTION_ORDER_KEY = "utility-appearance-kit:subscription-order";
-        const SUBSCRIPTION_HIDDEN_KEY = "utility-appearance-kit:subscription-hidden";
-        const SUBSCRIPTION_ACTIVE_KEY = "utility-appearance-kit:subscription-active";
-        const LEGACY_API_KEY_PREFIX = "utility-appearance-kit:vendor-api:";
+        const SUBSCRIPTION_ORDER_KEY = "dsh-subscription-management:subscription-order";
+        const SUBSCRIPTION_HIDDEN_KEY = "dsh-subscription-management:subscription-hidden";
+        const SUBSCRIPTION_ACTIVE_KEY = "dsh-subscription-management:subscription-active";
 
         function readStoredList(key) {
             try {
@@ -105,52 +104,52 @@
         }
 
         const authCss = `
-.dsh-uak-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
-.dsh-uak-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsh-uak-auth h2,.dsh-uak-auth p { margin:0; }
-.dsh-uak-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
-.dsh-uak-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
-.dsh-uak-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
-.dsh-uak-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
-.dsh-uak-manageSection { display:flex; flex-direction:column; gap:5px; }
-.dsh-uak-manageTitle { margin:4px 2px 0; color:var(--dsw-alias-label-secondary); font-size:12px; font-weight:600; }
-.dsh-uak-manageDrop { min-height:42px; border:1px dashed var(--dsw-alias-border-l2); border-radius:8px; }
-.dsh-uak-manageDrop .dsh-uak-authList { border:0; }
-.dsh-uak-vendorRow { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 12px; border-top:1px solid var(--dsw-alias-border-l2); cursor:pointer; }
-.dsh-uak-vendorRow:first-child { border-top:0; }
-.dsh-uak-vendorRow[data-managing=true] { background:var(--dsw-alias-bg-sunken,transparent); cursor:default; }
-.dsh-uak-vendorName { min-width:0; flex:1; overflow:hidden; font-size:13px; line-height:18px; text-overflow:ellipsis; white-space:nowrap; }
-.dsh-uak-vendorHandle { flex:none; width:20px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-caption); cursor:grab; user-select:none; }
-.dsh-uak-vendorHandle:active { cursor:grabbing; }
-.dsh-uak-vendorDot,.dsh-uak-summaryDot { width:7px; height:7px; flex:none; border-radius:50%; background:#e0433f; }
-.dsh-uak-vendorDot[data-state=connected],.dsh-uak-summaryDot[data-state=connected] { background:#2fa24c; }
-.dsh-uak-vendorStatus { color:#e0433f; }
-.dsh-uak-vendorStatus[data-state=connected] { color:#2fa24c; }
-.dsh-uak-authButton { flex:none; padding:3px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; }
-.dsh-uak-authButton[data-primary=true] { border-color:var(--dsw-alias-state-business-primary); background:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-on-business-primary,#fff); }
-.dsh-uak-authButton[data-active=true] { border-color:var(--dsw-alias-state-business-primary); }
-.dsh-uak-authButton:disabled { cursor:default; opacity:.55; }
-.dsh-uak-vendorPanel { display:flex; flex-direction:column; gap:9px; margin:4px 8px 8px; padding:10px 12px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md,8px); background:var(--dsw-alias-bg-sunken,transparent); }
-.dsh-uak-summaryPlan { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--dsw-alias-label-secondary); font-size:12px; }
-.dsh-uak-summaryQuota { display:flex; align-items:center; gap:8px; min-width:0; overflow-x:auto; font-size:12px; white-space:nowrap; }
-.dsh-uak-summaryQuota time { flex:none; color:var(--dsw-alias-label-caption); font-variant-numeric:tabular-nums; }
-.dsh-uak-summaryPercent { flex:0 1 auto; min-width:52px; max-width:45%; overflow:hidden; text-align:center; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-primary); font-variant-numeric:tabular-nums; font-weight:600; }
-.dsh-uak-summaryResetCaption { flex:1; text-align:right; color:var(--dsw-alias-label-caption); }
-.dsh-uak-summaryDivider { flex:none; color:var(--dsw-alias-border-l2); }
-.dsh-uak-keyTitle { display:flex; align-items:center; justify-content:space-between; min-height:24px; font-size:12px; font-weight:600; }
-.dsh-uak-eyeButton { width:28px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
-.dsh-uak-keyLine { display:flex; align-items:center; gap:7px; }
-.dsh-uak-keyLine .dsh-uak-authInput { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
-.dsh-uak-groupTabs { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
-.dsh-uak-authForm { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.dsh-uak-authActions { flex-wrap:nowrap; overflow-x:auto; padding-top:2px; }
-.dsh-uak-authActions > * { flex:none; }
-.dsh-uak-authLink { display:inline-flex; align-items:center; text-decoration:none; }
-.dsh-uak-authInput { box-sizing:border-box; min-width:0; flex:1; padding:5px 9px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-sunken,transparent); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; }
-.dsh-uak-authArea { min-height:64px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
-.dsh-uak-authCode { font:600 15px/20px ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.08em; }
-.dsh-uak-authError { color:#e0433f; font-size:12px; line-height:17px; }
-.dsh-uak-authEmpty { padding:12px; color:var(--dsw-alias-label-tertiary); font-size:12px; }
+.dsh-dsm-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dsh-dsm-auth h2,.dsh-dsm-auth p { margin:0; }
+.dsh-dsm-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
+.dsh-dsm-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
+.dsh-dsm-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
+.dsh-dsm-manageSection { display:flex; flex-direction:column; gap:5px; }
+.dsh-dsm-manageTitle { margin:4px 2px 0; color:var(--dsw-alias-label-secondary); font-size:12px; font-weight:600; }
+.dsh-dsm-manageDrop { min-height:42px; border:1px dashed var(--dsw-alias-border-l2); border-radius:8px; }
+.dsh-dsm-manageDrop .dsh-dsm-authList { border:0; }
+.dsh-dsm-vendorRow { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 12px; border-top:1px solid var(--dsw-alias-border-l2); cursor:pointer; }
+.dsh-dsm-vendorRow:first-child { border-top:0; }
+.dsh-dsm-vendorRow[data-managing=true] { background:var(--dsw-alias-bg-sunken,transparent); cursor:default; }
+.dsh-dsm-vendorName { min-width:0; flex:1; overflow:hidden; font-size:13px; line-height:18px; text-overflow:ellipsis; white-space:nowrap; }
+.dsh-dsm-vendorHandle { flex:none; width:20px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-caption); cursor:grab; user-select:none; }
+.dsh-dsm-vendorHandle:active { cursor:grabbing; }
+.dsh-dsm-vendorDot,.dsh-dsm-summaryDot { width:7px; height:7px; flex:none; border-radius:50%; background:#e0433f; }
+.dsh-dsm-vendorDot[data-state=connected],.dsh-dsm-summaryDot[data-state=connected] { background:#2fa24c; }
+.dsh-dsm-vendorStatus { color:#e0433f; }
+.dsh-dsm-vendorStatus[data-state=connected] { color:#2fa24c; }
+.dsh-dsm-authButton { flex:none; padding:3px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; }
+.dsh-dsm-authButton[data-primary=true] { border-color:var(--dsw-alias-state-business-primary); background:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-on-business-primary,#fff); }
+.dsh-dsm-authButton[data-active=true] { border-color:var(--dsw-alias-state-business-primary); }
+.dsh-dsm-authButton:disabled { cursor:default; opacity:.55; }
+.dsh-dsm-vendorPanel { display:flex; flex-direction:column; gap:9px; margin:4px 8px 8px; padding:10px 12px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md,8px); background:var(--dsw-alias-bg-sunken,transparent); }
+.dsh-dsm-summaryPlan { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--dsw-alias-label-secondary); font-size:12px; }
+.dsh-dsm-summaryQuota { display:flex; align-items:center; gap:8px; min-width:0; overflow-x:auto; font-size:12px; white-space:nowrap; }
+.dsh-dsm-summaryQuota time { flex:none; color:var(--dsw-alias-label-caption); font-variant-numeric:tabular-nums; }
+.dsh-dsm-summaryPercent { flex:0 1 auto; min-width:52px; max-width:45%; overflow:hidden; text-align:center; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-primary); font-variant-numeric:tabular-nums; font-weight:600; }
+.dsh-dsm-summaryResetCaption { flex:1; text-align:right; color:var(--dsw-alias-label-caption); }
+.dsh-dsm-summaryDivider { flex:none; color:var(--dsw-alias-border-l2); }
+.dsh-dsm-keyTitle { display:flex; align-items:center; justify-content:space-between; min-height:24px; font-size:12px; font-weight:600; }
+.dsh-dsm-eyeButton { width:28px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+.dsh-dsm-keyLine { display:flex; align-items:center; gap:7px; }
+.dsh-dsm-keyLine .dsh-dsm-authInput { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.dsh-dsm-groupTabs { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.dsh-dsm-authForm { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dsh-dsm-authActions { flex-wrap:nowrap; overflow-x:auto; padding-top:2px; }
+.dsh-dsm-authActions > * { flex:none; }
+.dsh-dsm-authLink { display:inline-flex; align-items:center; text-decoration:none; }
+.dsh-dsm-authInput { box-sizing:border-box; min-width:0; flex:1; padding:5px 9px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-sunken,transparent); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; }
+.dsh-dsm-authArea { min-height:64px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.dsh-dsm-authCode { font:600 15px/20px ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.08em; }
+.dsh-dsm-authError { color:#e0433f; font-size:12px; line-height:17px; }
+.dsh-dsm-authEmpty { padding:12px; color:var(--dsw-alias-label-tertiary); font-size:12px; }
 `;
 
         function VendorRow(props) {
@@ -158,7 +157,7 @@
                 onDragStart, onDrop, onDragEnd } = props;
             const verified = account?.verified === true;
             return react.createElement("div", {
-                className: "dsh-uak-vendorRow",
+                className: "dsh-dsm-vendorRow",
                 "data-vendor": vendor.id,
                 "data-managing": managing ? "true" : "false",
                 role: managing ? undefined : "button",
@@ -176,23 +175,23 @@
                 onDrop: managing ? (event) => onDrop(event, vendor.id) : undefined
             },
             managing ? react.createElement("button", {
-                type: "button", className: "dsh-uak-vendorHandle",
+                type: "button", className: "dsh-dsm-vendorHandle",
                 "aria-label": `拖动 ${vendor.name}`, draggable: true,
                 onDragStart: (event) => onDragStart(event, vendor.id), onDragEnd
             }, "☰") : null,
             react.createElement("span", {
-                className: "dsh-uak-vendorDot",
+                className: "dsh-dsm-vendorDot",
                 "data-state": verified ? "connected" : "error",
                 "aria-hidden": true
             }),
-            react.createElement("span", { className: "dsh-uak-vendorName" }, vendor.name),
+            react.createElement("span", { className: "dsh-dsm-vendorName" }, vendor.name),
             !managing && vendorApiManageable(vendor) ? react.createElement("button", {
-                type: "button", className: "dsh-uak-authButton",
+                type: "button", className: "dsh-dsm-authButton",
                 "data-active": account?.apiConfigured === true,
                 onClick: (event) => { event.stopPropagation(); onToggleApi(vendor.id); }
             }, "API") : null,
             !managing ? react.createElement("button", {
-                type: "button", className: "dsh-uak-authButton dsh-uak-vendorStatus",
+                type: "button", className: "dsh-dsm-authButton dsh-dsm-vendorStatus",
                 "data-state": verified ? "connected" : "error",
                 "data-active": active, disabled: busy,
                 onClick: (event) => { event.stopPropagation(); onToggle(vendor.id); }
@@ -227,7 +226,7 @@
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
                     return Promise.reject(new Error("订阅认证服务不可用"));
                 }
-                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapKimiRpc);
+                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapSubscriptionRpc);
             }, [rpc]);
 
             const loadAll = react.useCallback(() => {
@@ -248,29 +247,12 @@
             }, [loadAll]);
 
             react.useEffect(() => {
-                for (const vendor of SUBSCRIPTION_VENDORS) {
-                    if (!vendorApiManageable(vendor)) continue;
-                    try {
-                        const key = LEGACY_API_KEY_PREFIX + vendor.id;
-                        const raw = window.localStorage.getItem(key);
-                        if (raw === null) continue;
-                        const legacy = JSON.parse(raw);
-                        void call("auth/api-config/set", { vendor: vendor.id, ...legacy }).then(() => {
-                            window.localStorage.removeItem(key);
-                        }).catch(() => {});
-                    } catch {
-                        // malformed legacy state is left untouched
-                    }
-                }
-            }, [call]);
-
-            react.useEffect(() => {
                 const connected = order.filter((id) => accounts[id]?.verified === true);
                 const signature = connected.join(",");
                 if (signature === activeSignature.current) return;
                 activeSignature.current = signature;
                 writeActiveVendor(connected[0]);
-                window.dispatchEvent(new Event(KIMI_AUTH_EVENT));
+                window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
             }, [accounts, order]);
 
             react.useEffect(() => {
@@ -484,20 +466,20 @@
                     ? `粘贴 ${vendor.name} OAuth JSON 或 access token`
                     : kind === "cookie" ? "粘贴完整 Cookie" : `粘贴 ${vendor.name} ${kind === "session" ? "会话 Token" : "订阅 API Key"}`;
                 return react.createElement("form", {
-                    className: "dsh-uak-authForm",
+                    className: "dsh-dsm-authForm",
                     onSubmit: (event) => saveSecret(vendor, kind, event, group)
                 },
                 isArea ? react.createElement("textarea", {
-                    className: "dsh-uak-authInput dsh-uak-authArea", value: secret,
+                    className: "dsh-dsm-authInput dsh-dsm-authArea", value: secret,
                     placeholder, "aria-label": placeholder,
                     onChange: (event) => setSecret(event.currentTarget.value)
                 }) : react.createElement("input", {
-                    className: "dsh-uak-authInput", type: "password", value: secret,
+                    className: "dsh-dsm-authInput", type: "password", value: secret,
                     autoComplete: "off", spellCheck: false, placeholder, "aria-label": placeholder,
                     onChange: (event) => setSecret(event.currentTarget.value)
                 }),
                 react.createElement("button", {
-                    type: "submit", className: "dsh-uak-authButton", "data-primary": "true",
+                    type: "submit", className: "dsh-dsm-authButton", "data-primary": "true",
                     disabled: busyVendor !== undefined || secret.trim().length === 0
                 }, busyVendor === vendor.id ? "验证中…" : "保存并验证"));
             };
@@ -520,23 +502,23 @@
                 const key = apiKeys[vendor.id] ?? "";
                 const visible = visibleKey === vendor.id;
                 return react.createElement(react.Fragment, null,
-                    react.createElement("div", { className: "dsh-uak-keyTitle" },
+                    react.createElement("div", { className: "dsh-dsm-keyTitle" },
                         react.createElement("span", null, "API Key"),
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-eyeButton",
+                            type: "button", className: "dsh-dsm-eyeButton",
                             "aria-label": visible ? "隐藏 API Key" : "显示 API Key",
                             disabled: !key,
                             onClick: () => setVisibleKey(visible ? undefined : vendor.id)
                         }, "👁")),
-                    react.createElement("div", { className: "dsh-uak-keyLine" },
+                    react.createElement("div", { className: "dsh-dsm-keyLine" },
                         react.createElement("input", {
-                            className: "dsh-uak-authInput", readOnly: true, tabIndex: 0,
+                            className: "dsh-dsm-authInput", readOnly: true, tabIndex: 0,
                             "aria-label": `${vendor.name} API Key`,
                             value: visible ? key : "*".repeat(key.length),
                             placeholder: key ? undefined : "读取中或不可用"
                         }),
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", disabled: !key,
+                            type: "button", className: "dsh-dsm-authButton", disabled: !key,
                             onClick: () => copyApiKey(vendor)
                         }, copiedKey === vendor.id ? "已复制" : "复制")));
             };
@@ -555,11 +537,11 @@
                 const actions = [];
                 if (account?.configured) {
                     actions.push(react.createElement("button", {
-                        key: "validate", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "validate", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, () => call("auth/validate", { vendor: vendor.id, group: group?.id }))
                     }, "重新验证"));
                     actions.push(react.createElement("button", {
-                        key: "logout", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "logout", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, async () => {
                             await call("auth/logout", { vendor: vendor.id });
                             closePanel();
@@ -568,13 +550,13 @@
                 }
                 if (vendor.cli) {
                     actions.push(react.createElement("button", {
-                        key: "cli", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "cli", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, () => call("auth/cli/import", { vendor: vendor.id }))
                     }, `从 ${vendor.cli.label} 导入并验证`));
                 }
                 if (vendorSupports(vendor, "device")) {
                     actions.push(react.createElement("button", {
-                        key: "device", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined || isFlow,
+                        key: "device", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined || isFlow,
                         onClick: () => startDevice(vendor)
                     }, isBrowserLogin
                         ? (isFlow ? "等待浏览器授权…" : "使用 Mistral 浏览器登录")
@@ -583,89 +565,89 @@
                 const consoleUrl = safeVendorLoginUrl(vendor.consoleUrl, vendor);
                 if (consoleUrl) {
                     actions.push(react.createElement("a", {
-                        key: "console", className: "dsh-uak-authButton dsh-uak-authLink",
+                        key: "console", className: "dsh-dsm-authButton dsh-dsm-authLink",
                         href: consoleUrl, target: "_blank", rel: "noreferrer"
                     }, "打开官方控制台"));
                 }
-                return react.createElement("div", { className: "dsh-uak-vendorPanel", key: `auth:${vendor.id}` },
-                    react.createElement("div", { className: "dsh-uak-summaryPlan" },
+                return react.createElement("div", { className: "dsh-dsm-vendorPanel", key: `auth:${vendor.id}` },
+                    react.createElement("div", { className: "dsh-dsm-summaryPlan" },
                         react.createElement("span", null, `套餐：${plan ?? "—"}`),
                         react.createElement("span", {
-                            className: "dsh-uak-summaryDot",
+                            className: "dsh-dsm-summaryDot",
                             "data-state": account?.verified ? "connected" : "error",
                             "aria-label": account?.verified ? "已验证" : "未验证"
                         })),
-                    react.createElement("div", { className: "dsh-uak-summaryQuota" },
+                    react.createElement("div", { className: "dsh-dsm-summaryQuota" },
                         react.createElement("span", null, quotaWindowLabel(row)),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
-                        react.createElement("span", { className: "dsh-uak-summaryPercent" }, quotaRowText(row)),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
-                        react.createElement("span", { className: "dsh-uak-summaryResetCaption" }, "距现在最近的重置时间"),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryPercent" }, quotaRowText(row)),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryResetCaption" }, "距现在最近的重置时间"),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
                         react.createElement("time", { dateTime: row?.resetAt }, formatSummaryReset(row?.resetAt))),
                     Array.isArray(usage?.details) && usage.details.length > 0
-                        ? react.createElement("div", { className: "dsh-uak-groupTabs" },
+                        ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
                             usage.details.map((detail) => react.createElement("span", {
-                                className: "dsh-uak-authHint", key: `detail:${detail.label}`
+                                className: "dsh-dsm-authHint", key: `detail:${detail.label}`
                             }, `${detail.label}：${detail.text}`)))
                         : null,
                     keySection(vendor),
-                    react.createElement("p", { className: "dsh-uak-authHint" }, vendor.authHint),
+                    react.createElement("p", { className: "dsh-dsm-authHint" }, vendor.authHint),
                     vendor.quotaKind === "amount"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "该订阅只有月度窗口，接口返回的是等价额度（金额 / credits）而不是百分比；卡片显示剩余等价额度，百分比仅作为条形图参考。")
                         : null,
                     vendor.quotaSource === "community"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "额度来自厂商内部或社区逆向的只读接口；读取失败时会显示真实错误。")
                         : null,
                     vendor.quotaSource === "none"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "凭据由 Host 保存并做 API 可用性验证。")
                         : null,
                     providerNeedsManualModelSetup(vendor)
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             vendorUsesConsoleApiKey(vendor)
                                 ? "该订阅的 API Key 由你在官方控制台自行创建，本插件不会替你配置模型或 provider；创建后请到 DSH 设置 → 模型 手动添加。"
                                 : "本插件不会替你配置模型或 provider；请在 DSH 设置 → 模型 中手动配置。")
-                        : react.createElement("p", { className: "dsh-uak-authHint" },
-                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；其余模型设置仍可在 DSH 设置 → 模型 中调整。"),
-                    vendor.groups ? react.createElement("div", { className: "dsh-uak-groupTabs" },
-                        vendor.groups.map((entry) => react.createElement("span", { className: "dsh-uak-authHint", key: entry.id },
+                        : react.createElement("p", { className: "dsh-dsm-authHint" },
+                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“订阅模型”页面继续增删或编辑模型。"),
+                    vendor.groups ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
+                        vendor.groups.map((entry) => react.createElement("span", { className: "dsh-dsm-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
-                    isFlow ? react.createElement("div", { className: "dsh-uak-authForm" },
+                    isFlow ? react.createElement("div", { className: "dsh-dsm-authForm" },
                         flow.deviceCode?.userCode
                             ? react.createElement(react.Fragment, null,
-                                react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
-                                react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode.userCode))
-                            : react.createElement("span", { className: "dsh-uak-authHint" }, "请在浏览器打开授权链接并同意登录："),
+                                react.createElement("span", { className: "dsh-dsm-authHint" }, "设备代码："),
+                                react.createElement("span", { className: "dsh-dsm-authCode" }, flow.deviceCode.userCode))
+                            : react.createElement("span", { className: "dsh-dsm-authHint" }, "请在浏览器打开授权链接并同意登录："),
                         loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, isBrowserLogin ? "打开 Mistral 登录页" : "打开登录页") : null,
-                        react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
+                        react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
                     vendorSupports(vendor, "oauth") ? secretPanel(vendor, "oauth") : null,
                     vendorSupports(vendor, "session") ? secretPanel(vendor, "session") : null,
                     vendorSupports(vendor, "cookie") ? secretPanel(vendor, "cookie") : null,
                     vendorSupports(vendor, "api-key") && !vendor.groups ? secretPanel(vendor, "api-key") : null,
                     vendor.groups ? vendor.groups.map((entry) => react.createElement("div", { key: `save:${entry.id}` },
-                        react.createElement("p", { className: "dsh-uak-authHint" }, `${entry.name} API Key`),
+                        react.createElement("p", { className: "dsh-dsm-authHint" }, `${entry.name} API Key`),
                         secretPanel(vendor, "api-key", entry.id))) : null,
-                    summary?.error ? react.createElement("p", { className: "dsh-uak-authError" }, summary.error) : null,
-                    error === undefined ? null : react.createElement("p", { className: "dsh-uak-authError", role: "alert" }, error),
-                    actions.length > 0 ? react.createElement("div", { className: "dsh-uak-authForm dsh-uak-authActions" }, actions) : null);
+                    summary?.error ? react.createElement("p", { className: "dsh-dsm-authError" }, summary.error) : null,
+                    error === undefined ? null : react.createElement("p", { className: "dsh-dsm-authError", role: "alert" }, error),
+                    actions.length > 0 ? react.createElement("div", { className: "dsh-dsm-authForm dsh-dsm-authActions" }, actions) : null);
             };
 
             const apiPanel = (vendor) => {
                 const form = apiForm ?? { label: "", endpoint: "", apiKey: "" };
                 const update = (patch) => setApiForm({ ...form, ...patch });
-                return react.createElement("div", { className: "dsh-uak-vendorPanel", key: `api:${vendor.id}` },
-                    react.createElement("p", { className: "dsh-uak-authHint" },
+                return react.createElement("div", { className: "dsh-dsm-vendorPanel", key: `api:${vendor.id}` },
+                    react.createElement("p", { className: "dsh-dsm-authHint" },
                         "API 管理只保存到 DSH Host 凭据服务。留空 API Key 可保留已有密钥；地址必须使用 HTTPS。"),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
-                        react.createElement("input", { className: "dsh-uak-authInput", value: form.label, placeholder: "名称", "aria-label": `${vendor.name} API 名称`, onChange: (event) => update({ label: event.currentTarget.value }) }),
-                        react.createElement("input", { className: "dsh-uak-authInput", value: form.endpoint, placeholder: "https://example.com/v1", "aria-label": `${vendor.name} API 地址`, onChange: (event) => update({ endpoint: event.currentTarget.value }) }),
-                        react.createElement("input", { className: "dsh-uak-authInput", type: "password", value: form.apiKey, autoComplete: "off", placeholder: accounts[vendor.id]?.apiConfigured ? "留空保留已有 Key" : "API Key", "aria-label": `${vendor.name} API Key`, onChange: (event) => update({ apiKey: event.currentTarget.value }) })),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
+                        react.createElement("input", { className: "dsh-dsm-authInput", value: form.label, placeholder: "名称", "aria-label": `${vendor.name} API 名称`, onChange: (event) => update({ label: event.currentTarget.value }) }),
+                        react.createElement("input", { className: "dsh-dsm-authInput", value: form.endpoint, placeholder: "https://example.com/v1", "aria-label": `${vendor.name} API 地址`, onChange: (event) => update({ endpoint: event.currentTarget.value }) }),
+                        react.createElement("input", { className: "dsh-dsm-authInput", type: "password", value: form.apiKey, autoComplete: "off", placeholder: accounts[vendor.id]?.apiConfigured ? "留空保留已有 Key" : "API Key", "aria-label": `${vendor.name} API Key`, onChange: (event) => update({ apiKey: event.currentTarget.value }) })),
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", "data-primary": "true", disabled: busyVendor !== undefined,
+                            type: "button", className: "dsh-dsm-authButton", "data-primary": "true", disabled: busyVendor !== undefined,
                             onClick: () => run(vendor, async () => {
                                 await call("auth/api-config/set", { vendor: vendor.id, ...form });
                                 setApiForm(undefined);
@@ -673,15 +655,15 @@
                             })
                         }, "保存"),
                         accounts[vendor.id]?.apiConfigured ? react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                            type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                             onClick: () => run(vendor, async () => {
                                 await call("auth/api-config/delete", { vendor: vendor.id });
                                 setApiForm(undefined);
                                 closePanel();
                             })
                         }, "删除") : null,
-                        react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => { setApiForm(undefined); closePanel(); } }, "取消")),
-                    error === undefined ? null : react.createElement("p", { className: "dsh-uak-authError" }, error));
+                        react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: () => { setApiForm(undefined); closePanel(); } }, "取消")),
+                    error === undefined ? null : react.createElement("p", { className: "dsh-dsm-authError" }, error));
             };
 
             const renderVendor = (id, isManaging, section) => {
@@ -716,7 +698,7 @@
             };
 
             const manageList = (ids, section) => react.createElement("div", {
-                className: "dsh-uak-manageDrop",
+                className: "dsh-dsm-manageDrop",
                 onDragOver: (event) => event.preventDefault(),
                 onDrop: (event) => {
                     event.preventDefault();
@@ -724,34 +706,34 @@
                     dragId.current = undefined;
                 }
             }, ids.length > 0
-                ? react.createElement("div", { className: "dsh-uak-authList" }, ids.map((id) => renderVendor(id, true, section)))
-                : react.createElement("div", { className: "dsh-uak-authEmpty" }, "拖动厂商到这里"));
+                ? react.createElement("div", { className: "dsh-dsm-authList" }, ids.map((id) => renderVendor(id, true, section)))
+                : react.createElement("div", { className: "dsh-dsm-authEmpty" }, "拖动厂商到这里"));
 
-            return react.createElement("section", { className: "dsh-uak-auth", "data-dsh-plugin": name },
-                react.createElement("div", { className: "dsh-uak-nativeGuide" },
+            return react.createElement("section", { className: "dsh-dsm-auth", "data-dsh-plugin": name },
+                react.createElement("div", { className: "dsh-dsm-nativeGuide" },
                     "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
-                react.createElement("div", { className: "dsh-uak-authHead" },
+                react.createElement("div", { className: "dsh-dsm-authHead" },
                     react.createElement("h2", null, "订阅认证"),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
-                        managing ? react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: restoreDefaults }, "恢复默认") : null,
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
+                        managing ? react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: restoreDefaults }, "恢复默认") : null,
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", "data-active": managing,
+                            type: "button", className: "dsh-dsm-authButton", "data-active": managing,
                             onClick: managing ? saveManaging : startManaging
                         }, managing ? "保存" : "管理"))),
-                react.createElement("p", { className: "dsh-uak-authHint" },
-                    "模型、图片、上下文与思考强度请在 DSH 原生模型设置中管理。厂商凭据与账户摘要在此展开。"),
-                react.createElement("p", { className: "dsh-uak-authHint" },
+                react.createElement("p", { className: "dsh-dsm-authHint" },
+                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请前往设置 → 订阅模型编辑。厂商凭据与账户摘要在此展开。"),
+                react.createElement("p", { className: "dsh-dsm-authHint" },
                     "订阅按提供商精确匹配：只有当前模型所属的 provider 完全属于某厂商时，侧栏卡片才显示该厂商的额度；第三方中转商提供的同款模型（例如中转来的 GLM）不会切换订阅套餐。"),
                 managing
                     ? react.createElement(react.Fragment, null,
-                        react.createElement("p", { className: "dsh-uak-authHint" }, "在显示和隐藏栏目之间拖动厂商，点击保存后应用。"),
-                        react.createElement("div", { className: "dsh-uak-manageSection" },
-                            react.createElement("div", { className: "dsh-uak-manageTitle" }, "显示"),
+                        react.createElement("p", { className: "dsh-dsm-authHint" }, "在显示和隐藏栏目之间拖动厂商，点击保存后应用。"),
+                        react.createElement("div", { className: "dsh-dsm-manageSection" },
+                            react.createElement("div", { className: "dsh-dsm-manageTitle" }, "显示"),
                             manageList(draftOrder, "visible")),
-                        react.createElement("div", { className: "dsh-uak-manageSection" },
-                            react.createElement("div", { className: "dsh-uak-manageTitle" }, "隐藏"),
+                        react.createElement("div", { className: "dsh-dsm-manageSection" },
+                            react.createElement("div", { className: "dsh-dsm-manageTitle" }, "隐藏"),
                             manageList(draftHidden, "hidden")))
                     : order.length > 0
-                        ? react.createElement("div", { className: "dsh-uak-authList" }, order.map((id) => renderVendor(id, false, "visible")))
-                        : react.createElement("div", { className: "dsh-uak-authEmpty" }, "所有厂商均已隐藏，点击“管理”恢复显示。"));
+                        ? react.createElement("div", { className: "dsh-dsm-authList" }, order.map((id) => renderVendor(id, false, "visible")))
+                        : react.createElement("div", { className: "dsh-dsm-authEmpty" }, "所有厂商均已隐藏，点击“管理”恢复显示。"));
         }

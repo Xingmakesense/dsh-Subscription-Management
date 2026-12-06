@@ -758,17 +758,16 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         //#endregion
 
         //#region client/quota.js
-// Kimi subscription quota. Data comes directly from this plugin's Host
-        // route, which owns the Kimi usage request. No sibling plugin RPC is used.
-        // Both the RPC route and the browser auth event belong exclusively to
-        // dsh-subscription-management; no sibling plugin namespace is reused.
+// Multi-vendor subscription quota state machine. Both the Host RPC route
+        // (/dsh-subscription-management) and browser auth event belong exclusively
+        // to dsh-subscription-management; no sibling plugin namespace is reused.
         const ACCOUNT_CHANNEL = "/dsh-subscription-management";
-        const KIMI_AUTH_EVENT = "dsh-subscription-management:auth";
+        const SUBSCRIPTION_AUTH_EVENT = "dsh-subscription-management:auth";
         const QUOTA_WINDOW_SECONDS = Object.freeze({ minute: 60, hour: 3600, day: 86400, week: 604800, month: 2678400 });
         const QUOTA_UNKNOWN = "未提供";
 
-        function unwrapKimiRpc(response) {
-            if (response?.ok === false) throw new Error(response?.error?.message ?? "Kimi RPC failed");
+        function unwrapSubscriptionRpc(response) {
+            if (response?.ok === false) throw new Error(response?.error?.message ?? "Subscription RPC failed");
             if (response?.ok === true) return response.value;
             // Some Remote adapters already unwrap the value for their callers.
             return response;
@@ -933,7 +932,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         function classifyQuotaError(error) {
             const message = String(error?.message ?? error ?? "");
             if (/not connected|sign[- ]in|log ?in|unauthenticated|unauthorized|已过期|重新认证|重新运行|401|403/iu.test(message)) return "unauthenticated";
-            if (/unavailable|connection|channel|unknown Kimi|RPC/iu.test(message)) return "unavailable";
+            if (/unavailable|connection|channel|unknown subscription|RPC/iu.test(message)) return "unavailable";
             return "error";
         }
 
@@ -1005,7 +1004,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     });
                 }
                 try {
-                    const result = unwrapKimiRpc(await rpc.call(ACCOUNT_CHANNEL, "usage", {
+                    const result = unwrapSubscriptionRpc(await rpc.call(ACCOUNT_CHANNEL, "usage", {
                         force: force === true,
                         ...(requestedVendor === undefined ? {} : { vendor: requestedVendor })
                     }));
@@ -1147,7 +1146,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 throw new Error("DeepSeek account service is unavailable");
             }
             return normalizeDeepSeekBalance(
-                unwrapKimiRpc(await rpc.call(ACCOUNT_CHANNEL, "deepseek", { force: force === true }))
+                unwrapSubscriptionRpc(await rpc.call(ACCOUNT_CHANNEL, "deepseek", { force: force === true }))
             );
         }
 
@@ -1249,13 +1248,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }
         }
 
-        function accountOverallState(kimiState, deepState) {
-            const kimiData = kimiState?.usage !== undefined && kimiState?.usage !== null;
+        function accountOverallState(quotaState, deepState) {
+            const quotaData = quotaState?.usage !== undefined && quotaState?.usage !== null;
             const deepData = deepState?.data !== undefined && deepState?.data !== null;
             const hasError = (state) => ["error", "unavailable", "unauthenticated"].includes(state?.status);
-            if (kimiData && deepData && !hasError(kimiState) && !hasError(deepState)) return "ready";
-            if (kimiData || deepData) return "partial";
-            if (["loading", "refreshing"].includes(kimiState?.status)
+            if (quotaData && deepData && !hasError(quotaState) && !hasError(deepState)) return "ready";
+            if (quotaData || deepData) return "partial";
+            if (["loading", "refreshing"].includes(quotaState?.status)
                 || ["loading", "refreshing"].includes(deepState?.status)) return "loading";
             return "error";
         }
@@ -1307,8 +1306,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
          * A loaded usage wins; a configured vendor without a loaded usage still
          * appears so the card never hides a subscription that is set up.
          */
-        function activeVendors(kimiState, configured) {
-            const cache = kimiState?.usageByVendor ?? {};
+        function activeVendors(quotaState, configured) {
+            const cache = quotaState?.usageByVendor ?? {};
             const loaded = Object.keys(cache);
             const list = typeof configured === "object" && configured !== null
                 ? SUBSCRIPTION_VENDORS.filter((vendor) => configured[vendor.id] === true)
@@ -1320,10 +1319,10 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         /** Vendor list + per-vendor usage rows + the vendors still without data. */
-        function vendorEntries(kimiState, configured) {
-            const cache = kimiState?.usageByVendor ?? {};
-            const ids = activeVendors(kimiState, configured);
-            const current = kimiState?.vendor;
+        function vendorEntries(quotaState, configured) {
+            const cache = quotaState?.usageByVendor ?? {};
+            const ids = activeVendors(quotaState, configured);
+            const current = quotaState?.vendor;
             // The vendor being read comes first so its spinner/preview is visible.
             if (typeof current === "string" && ids.includes(current)) {
                 ids.splice(ids.indexOf(current), 1);
@@ -1338,12 +1337,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         /** Pure card projection, also used by regression tests. */
-        function balanceCardView(kimiState, deepState, modelLabel, configured) {
-            const slots = quotaSlots(kimiState?.usage);
+        function balanceCardView(quotaState, deepState, modelLabel, configured) {
+            const slots = quotaSlots(quotaState?.usage);
             const data = deepState?.data;
             const deepCurrency = data?.currency ?? DEEPSEEK_FALLBACK_CURRENCY;
-            const vendor = VENDOR_BY_ID.get(kimiState?.vendor);
-            const vendorName = subscriptionVendorName(kimiState?.vendor);
+            const vendor = VENDOR_BY_ID.get(quotaState?.vendor);
+            const vendorName = subscriptionVendorName(quotaState?.vendor);
             const balanceText = formatCurrencyAmount(data?.totalBalance, deepCurrency) ?? "—";
             const todayText = formatCurrencyAmount(
                 data?.todayUsage,
@@ -1367,7 +1366,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const renderedViews = [...views].sort((a, b) => b.depth - a.depth);
             const lines = [];
             if (views.length === 0) {
-                lines.push(`${vendorName}：额度未提供`);
+                lines.push(typeof quotaState?.error === "string" && quotaState.error.length > 0
+                    ? `${vendorName}：${quotaState.error}`
+                    : `${vendorName}：额度未提供`);
             }
             for (const view of views) {
                 const reset = view.resetAt ? `，重置 ${formatResetAt(view.resetAt)}` : "";
@@ -1380,9 +1381,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     lines.push(`${vendorName} ${view.label}：剩余 ${Math.round(view.percent)}%${reset}`);
                 }
             }
-            const entries = vendorEntries(kimiState, configured);
+            const entries = vendorEntries(quotaState, configured);
             for (const entry of entries) {
-                if (entry.id === kimiState?.vendor) continue;
+                if (entry.id === quotaState?.vendor) continue;
                 const rows = quotaSlots(entry.usage);
                 if (rows.length === 0) {
                     lines.push(`${entry.name}：${entry.pending ? "读取中" : "额度未提供"}`);
@@ -1403,7 +1404,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     return `${opening}：剩余等价额度 ${quotaRowText(slot.row)}${detail}`;
                 }));
             }
-            const month = monthQuotaInfo(kimiState?.usage);
+            const month = monthQuotaInfo(quotaState?.usage);
             if (month.source === "booster" && !views.some((view) => view.id === "month")) {
                 lines.push(`${vendorName} Booster 月度限额（不是订阅固定月额度）：剩余 ${Math.round(month.percent)}%`);
             }
@@ -1419,8 +1420,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     lines.push(`DeepSeek 赠金：${formatCurrencyAmount(data.bonusBalance, deepCurrency) ?? "—"}`);
                 }
             }
-            if (kimiState?.error !== undefined && kimiState?.usage !== undefined) {
-                lines.push(`${vendorName} 刷新提示：${kimiState.error}`);
+            if (quotaState?.error !== undefined && quotaState?.usage !== undefined) {
+                lines.push(`${vendorName} 刷新提示：${quotaState.error}`);
             }
             if (deepState?.error !== undefined && data !== undefined) {
                 lines.push(`DeepSeek 刷新提示：${deepState.error}`);
@@ -1429,22 +1430,22 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 entries,
                 vendorName,
                 modelName: typeof modelLabel === "string" && modelLabel.length > 0 ? modelLabel : "当前模型",
-                planName: kimiState?.usage?.plan ?? vendor?.plan ?? "订阅",
+                planName: quotaState?.usage?.plan ?? vendor?.plan ?? "订阅",
                 slots: views,
                 renderedSlots: renderedViews,
                 balanceText,
                 todayText,
                 balanceTone: Number.isFinite(data?.totalBalance) && data.totalBalance <= 5 ? "low" : "default",
-                planTone: kimiState?.status === "ready" || (kimiState?.status === "refreshing" && kimiState?.usage != null)
+                planTone: quotaState?.status === "ready" || (quotaState?.status === "refreshing" && quotaState?.usage != null)
                     ? "connected"
                     : "error",
-                accountState: accountOverallState(kimiState, deepState),
+                accountState: accountOverallState(quotaState, deepState),
                 title: lines.join("\n")
             };
         }
 
         const balanceCss = `
-.dsh-uak-balanceCard {
+.dsh-dsm-balanceCard {
     box-sizing: border-box;
     display: flex;
     flex: 1 1 auto;
@@ -1461,13 +1462,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     font-size: 11px;
     line-height: 15px;
 }
-.dsh-uak-balanceContext {
+.dsh-dsm-balanceContext {
     display: flex;
     min-width: 0;
     align-items: baseline;
     gap: 6px;
 }
-.dsh-uak-balanceModel {
+.dsh-dsm-balanceModel {
     min-width: 0;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -1476,7 +1477,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balancePlan {
+.dsh-dsm-balancePlan {
     flex: none;
     max-width: 50%;
     margin-left: auto;
@@ -1487,30 +1488,30 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balancePlan[data-tone=connected] { color: #2fa24c; }
-.dsh-uak-balancePlan[data-tone=error] { color: #e0433f; }
-.dsh-uak-balanceRings {
+.dsh-dsm-balancePlan[data-tone=connected] { color: #2fa24c; }
+.dsh-dsm-balancePlan[data-tone=error] { color: #e0433f; }
+.dsh-dsm-balanceRings {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
     min-width: 0;
 }
-.dsh-uak-quotaRow {
+.dsh-dsm-quotaRow {
     display: flex;
     min-width: 0;
     flex: 1 0 100%;
     flex-direction: column;
     gap: 3px;
 }
-.dsh-uak-quotaHead {
+.dsh-dsm-quotaHead {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
     min-width: 0;
 }
-.dsh-uak-quotaName {
+.dsh-dsm-quotaName {
     overflow: hidden;
     color: var(--dsw-alias-label-secondary);
     font-size: 12px;
@@ -1518,7 +1519,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-quotaBar {
+.dsh-dsm-quotaBar {
     display: block;
     width: 100%;
     height: 5px;
@@ -1526,16 +1527,16 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     border-radius: 3px;
     background: var(--dsw-alias-border-l2);
 }
-.dsh-uak-quotaFill {
+.dsh-dsm-quotaFill {
     display: block;
     height: 100%;
     border-radius: 3px;
     background: var(--dsw-alias-label-secondary);
     transition: width .2s ease;
 }
-.dsh-uak-quotaFill[data-tone=ok] { background: #2fa24c; }
-.dsh-uak-quotaFill[data-tone=low] { background: #e0433f; }
-.dsh-uak-ringItem {
+.dsh-dsm-quotaFill[data-tone=ok] { background: #2fa24c; }
+.dsh-dsm-quotaFill[data-tone=low] { background: #e0433f; }
+.dsh-dsm-ringItem {
     display: flex;
     min-width: 0;
     flex: 1 1 0;
@@ -1543,7 +1544,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     justify-content: space-between;
     gap: 4px;
 }
-.dsh-uak-ringValue {
+.dsh-dsm-ringValue {
     color: var(--dsw-alias-label-primary);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
@@ -1551,9 +1552,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     line-height: 16px;
     text-align: right;
 }
-.dsh-uak-ringValue[data-tone=ok] { color: #2fa24c; }
-.dsh-uak-ringValue[data-tone=low] { color: #e0433f; }
-.dsh-uak-ringLabel {
+.dsh-dsm-ringValue[data-tone=ok] { color: #2fa24c; }
+.dsh-dsm-ringValue[data-tone=low] { color: #e0433f; }
+.dsh-dsm-ringLabel {
     max-width: 100%;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -1562,25 +1563,25 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balanceStats {
+.dsh-dsm-balanceStats {
     display: grid;
     min-width: 0;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
 }
-.dsh-uak-stat {
+.dsh-dsm-stat {
     display: flex;
     min-width: 0;
     align-items: baseline;
     justify-content: space-between;
     gap: 4px;
 }
-.dsh-uak-statLabel {
+.dsh-dsm-statLabel {
     color: var(--dsw-alias-label-primary);
     font-size: 10px;
     line-height: 14px;
 }
-.dsh-uak-statValue {
+.dsh-dsm-statValue {
     max-width: 100%;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -1590,8 +1591,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-statValue[data-tone=low] { color: #e0433f; }
-.dsh-uak-balanceNarrow {
+.dsh-dsm-statValue[data-tone=low] { color: #e0433f; }
+.dsh-dsm-balanceNarrow {
     width: auto;
     flex: 0 1 auto;
     align-self: center;
@@ -1601,25 +1602,25 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     background: transparent;
     cursor: pointer;
 }
-.dsh-uak-balanceNarrow .dsh-uak-balanceRings {
+.dsh-dsm-balanceNarrow .dsh-dsm-balanceRings {
     flex-direction: column;
     align-items: center;
     gap: 1px;
 }
-.dsh-uak-balanceNarrow .dsh-uak-quotaRow {
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaRow {
     flex: 0 0 auto;
 }
-.dsh-uak-balanceNarrow .dsh-uak-ringItem {
+.dsh-dsm-balanceNarrow .dsh-dsm-ringItem {
     flex-direction: row;
     gap: 3px;
 }
-.dsh-uak-balanceNarrow .dsh-uak-ringLabel,
-.dsh-uak-balanceNarrow .dsh-uak-quotaName,
-.dsh-uak-balanceNarrow .dsh-uak-quotaBar,
-.dsh-uak-balanceNarrow .dsh-uak-balanceStats {
+.dsh-dsm-balanceNarrow .dsh-dsm-ringLabel,
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaName,
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaBar,
+.dsh-dsm-balanceNarrow .dsh-dsm-balanceStats {
     display: none;
 }
-.dsh-uak-balanceNarrow:focus-visible {
+.dsh-dsm-balanceNarrow:focus-visible {
     outline: 2px solid var(--dsw-alias-state-business-primary);
     outline-offset: 1px;
 }
@@ -1654,24 +1655,24 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const tone = quotaTone(view.percent);
             const barWidth = Number.isFinite(view.percent) ? Math.max(0, Math.min(100, view.percent)) : 0;
             const percent = react.createElement("span", {
-                className: "dsh-uak-ringValue",
+                className: "dsh-dsm-ringValue",
                 "data-tone": tone
             }, view.text);
-            const bar = react.createElement("span", { className: "dsh-uak-quotaBar", "aria-hidden": true },
+            const bar = react.createElement("span", { className: "dsh-dsm-quotaBar", "aria-hidden": true },
                 react.createElement("span", {
-                    className: "dsh-uak-quotaFill",
+                    className: "dsh-dsm-quotaFill",
                     "data-tone": tone,
                     style: { width: `${barWidth}%` }
                 }));
             if (view.bar) {
-                return react.createElement("div", { className: "dsh-uak-quotaRow", key: view.id },
-                    react.createElement("div", { className: "dsh-uak-quotaHead" },
-                        react.createElement("span", { className: "dsh-uak-quotaName" }, view.label),
+                return react.createElement("div", { className: "dsh-dsm-quotaRow", key: view.id },
+                    react.createElement("div", { className: "dsh-dsm-quotaHead" },
+                        react.createElement("span", { className: "dsh-dsm-quotaName" }, view.label),
                         percent),
                     bar);
             }
-            return react.createElement("div", { className: "dsh-uak-ringItem", key: view.id },
-                react.createElement("span", { className: "dsh-uak-ringLabel" }, view.label),
+            return react.createElement("div", { className: "dsh-dsm-ringItem", key: view.id },
+                react.createElement("span", { className: "dsh-dsm-ringLabel" }, view.label),
                 percent);
         }
 
@@ -1725,14 +1726,14 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         function BalanceCard({ rpc, wide, useSessions, modelDirectories }) {
-            const [kimiState, refreshKimi] = useQuotaController(rpc, { autoStart: false });
+            const [quotaState, refreshQuota] = useQuotaController(rpc, { autoStart: false });
             const [deepState, refreshDeep] = useDeepSeekController(rpc);
             const [configuredVendors, setConfiguredVendors] = react.useState(EMPTY_CONFIGURED_LIST);
             const narrow = wide === false;
             const preferredVendor = react.useRef(undefined);
             const initialRequested = react.useRef(false);
             const subscriberVendor = react.useMemo(() => readActiveVendor(), []);
-            const busy = ["loading", "refreshing"].includes(kimiState.status)
+            const busy = ["loading", "refreshing"].includes(quotaState.status)
                 || ["loading", "refreshing"].includes(deepState.status);
             const lastRefreshAt = react.useRef(Date.now());
             const busyRef = react.useRef(busy);
@@ -1743,12 +1744,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 lastRefreshAt.current = Date.now();
                 // The selected vendor is the only primary read; the rest only
                 // refresh their cached entries so the card cannot jump around.
-                refreshKimi(true, preferredVendor.current);
+                refreshQuota(true, preferredVendor.current);
                 for (const vendor of configuredRef.current) {
-                    if (vendor !== preferredVendor.current) refreshKimi(true, vendor, { primary: false });
+                    if (vendor !== preferredVendor.current) refreshQuota(true, vendor, { primary: false });
                 }
                 refreshDeep(true);
-            }, [refreshKimi, refreshDeep]);
+            }, [refreshQuota, refreshDeep]);
             const sessionsHook = typeof useSessions === "function" ? useSessions : useNoSessions;
             const runningIds = sessionsHook(runningSessionIds);
             const activeSessionId = sessionsHook(activeSessionIdOf);
@@ -1778,7 +1779,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
-                    .then(unwrapKimiRpc)
+                    .then(unwrapSubscriptionRpc)
                     .then((status) => {
                         const vendors = status?.vendors;
                         if (vendors === null || typeof vendors !== "object") return;
@@ -1788,17 +1789,17 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         setConfiguredVendors(activeList);
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
-                                refreshKimi(force, vendor, { primary: false });
+                                refreshQuota(force, vendor, { primary: false });
                             }
                         }
                     })
                     .catch(() => {});
-            }, [rpc, refreshKimi]);
+            }, [rpc, refreshQuota]);
 
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
-            const view = balanceCardView(kimiState, deepState, modelLabel, Object.fromEntries(
-                [...new Set([...configuredVendors, ...Object.keys(kimiState?.usageByVendor ?? {}), ...(kimiState?.vendor ? [kimiState.vendor] : [])])]
+            const view = balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
+                [...new Set([...configuredVendors, ...Object.keys(quotaState?.usageByVendor ?? {}), ...(quotaState?.vendor ? [quotaState.vendor] : [])])]
                     .filter((vendor) => typeof vendor === "string" && vendor.length > 0)
                     .map((vendor) => [vendor, true])
             ));
@@ -1817,13 +1818,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     lastRefreshAt.current = Date.now();
                     const active = modelVendorRef.current ?? readActiveVendor() ?? preferredVendor.current;
                     preferredVendor.current = active;
-                    refreshKimi(true, active);
+                    refreshQuota(true, active);
                     refreshDeep(true);
                     syncConfiguredVendors(true);
                 };
-                window.addEventListener(KIMI_AUTH_EVENT, onAuth);
-                return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [syncConfiguredVendors, refreshKimi, refreshDeep]);
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+                return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+            }, [syncConfiguredVendors, refreshQuota, refreshDeep]);
             react.useEffect(() => {
                 initialRequested.current = false;
                 syncConfiguredVendors();
@@ -1847,23 +1848,23 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             react.useEffect(() => {
                 if (modelVendor !== undefined) {
                     initialRequested.current = true;
-                    if (modelVendor === preferredVendor.current && modelVendor === kimiState.vendor) return;
+                    if (modelVendor === preferredVendor.current && modelVendor === quotaState.vendor) return;
                     preferredVendor.current = modelVendor;
-                    refreshKimi(true, modelVendor);
+                    refreshQuota(true, modelVendor);
                     return;
                 }
                 if (initialRequested.current) return;
                 initialRequested.current = true;
                 const initial = preferredVendor.current ?? subscriberVendor;
                 preferredVendor.current = initial;
-                refreshKimi(false, initial);
-            }, [modelVendor, subscriberVendor, kimiState.vendor, refreshKimi, rpc]);
+                refreshQuota(false, initial);
+            }, [modelVendor, subscriberVendor, quotaState.vendor, refreshQuota, rpc]);
 
             if (narrow) {
                 return react.createElement(
                     "section",
                     {
-                        className: "dsh-uak-balanceCard dsh-uak-balanceNarrow",
+                        className: "dsh-dsm-balanceCard dsh-dsm-balanceNarrow",
                         role: "button",
                         tabIndex: 0,
                         "aria-label": `${view.title}。点击刷新`,
@@ -1877,9 +1878,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                             }
                         }
                     },
-                    react.createElement("div", { className: "dsh-uak-balanceRings" },
+                    react.createElement("div", { className: "dsh-dsm-balanceRings" },
                         view.slots.length === 0
-                            ? react.createElement("span", { className: "dsh-uak-ringValue", "data-tone": "unknown" }, "—")
+                            ? react.createElement("span", { className: "dsh-dsm-ringValue", "data-tone": "unknown" }, "—")
                             : view.renderedSlots.map(quotaSlotNode)),
                 );
             }
@@ -1887,7 +1888,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             return react.createElement(
                 "section",
                 {
-                    className: "dsh-uak-balanceCard",
+                    className: "dsh-dsm-balanceCard",
                     role: "button",
                     tabIndex: 0,
                     "aria-label": "今日消耗与剩余余额。点击刷新",
@@ -1901,20 +1902,20 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         }
                     }
                 },
-                react.createElement("div", { className: "dsh-uak-balanceContext" },
-                    react.createElement("span", { className: "dsh-uak-balanceModel" }, view.modelName),
-                    react.createElement("span", { className: "dsh-uak-balancePlan", "data-tone": view.planTone }, view.planName)),
-                react.createElement("div", { className: "dsh-uak-balanceRings" },
+                react.createElement("div", { className: "dsh-dsm-balanceContext" },
+                    react.createElement("span", { className: "dsh-dsm-balanceModel" }, view.modelName),
+                    react.createElement("span", { className: "dsh-dsm-balancePlan", "data-tone": view.planTone }, view.planName)),
+                react.createElement("div", { className: "dsh-dsm-balanceRings" },
                     view.slots.length === 0
-                        ? react.createElement("span", { className: "dsh-uak-ringValue", "data-tone": "unknown" }, "—")
+                        ? react.createElement("span", { className: "dsh-dsm-ringValue", "data-tone": "unknown" }, "—")
                         : view.renderedSlots.map(quotaSlotNode)),
-                react.createElement("div", { className: "dsh-uak-balanceStats" },
-                    react.createElement("div", { className: "dsh-uak-stat" },
-                        react.createElement("span", { className: "dsh-uak-statLabel" }, "余额"),
-                        react.createElement("strong", { className: "dsh-uak-statValue", "data-tone": view.balanceTone }, view.balanceText)),
-                    react.createElement("div", { className: "dsh-uak-stat" },
-                        react.createElement("span", { className: "dsh-uak-statLabel" }, "今日"),
-                        react.createElement("strong", { className: "dsh-uak-statValue" }, view.todayText))),
+                react.createElement("div", { className: "dsh-dsm-balanceStats" },
+                    react.createElement("div", { className: "dsh-dsm-stat" },
+                        react.createElement("span", { className: "dsh-dsm-statLabel" }, "余额"),
+                        react.createElement("strong", { className: "dsh-dsm-statValue", "data-tone": view.balanceTone }, view.balanceText)),
+                    react.createElement("div", { className: "dsh-dsm-stat" },
+                        react.createElement("span", { className: "dsh-dsm-statLabel" }, "今日"),
+                        react.createElement("strong", { className: "dsh-dsm-statValue" }, view.todayText))),
             );
         }
         //#endregion
@@ -1922,10 +1923,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         //#region client/quota-settings.js
 // Subscription authentication, account summaries, and visible/hidden vendor management.
         const TERMINAL_AUTH_PHASES = new Set(["authenticated", "failed", "cancelled", "expired"]);
-        const SUBSCRIPTION_ORDER_KEY = "utility-appearance-kit:subscription-order";
-        const SUBSCRIPTION_HIDDEN_KEY = "utility-appearance-kit:subscription-hidden";
-        const SUBSCRIPTION_ACTIVE_KEY = "utility-appearance-kit:subscription-active";
-        const LEGACY_API_KEY_PREFIX = "utility-appearance-kit:vendor-api:";
+        const SUBSCRIPTION_ORDER_KEY = "dsh-subscription-management:subscription-order";
+        const SUBSCRIPTION_HIDDEN_KEY = "dsh-subscription-management:subscription-hidden";
+        const SUBSCRIPTION_ACTIVE_KEY = "dsh-subscription-management:subscription-active";
 
         function readStoredList(key) {
             try {
@@ -2027,52 +2027,52 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         const authCss = `
-.dsh-uak-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
-.dsh-uak-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsh-uak-auth h2,.dsh-uak-auth p { margin:0; }
-.dsh-uak-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
-.dsh-uak-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
-.dsh-uak-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
-.dsh-uak-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
-.dsh-uak-manageSection { display:flex; flex-direction:column; gap:5px; }
-.dsh-uak-manageTitle { margin:4px 2px 0; color:var(--dsw-alias-label-secondary); font-size:12px; font-weight:600; }
-.dsh-uak-manageDrop { min-height:42px; border:1px dashed var(--dsw-alias-border-l2); border-radius:8px; }
-.dsh-uak-manageDrop .dsh-uak-authList { border:0; }
-.dsh-uak-vendorRow { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 12px; border-top:1px solid var(--dsw-alias-border-l2); cursor:pointer; }
-.dsh-uak-vendorRow:first-child { border-top:0; }
-.dsh-uak-vendorRow[data-managing=true] { background:var(--dsw-alias-bg-sunken,transparent); cursor:default; }
-.dsh-uak-vendorName { min-width:0; flex:1; overflow:hidden; font-size:13px; line-height:18px; text-overflow:ellipsis; white-space:nowrap; }
-.dsh-uak-vendorHandle { flex:none; width:20px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-caption); cursor:grab; user-select:none; }
-.dsh-uak-vendorHandle:active { cursor:grabbing; }
-.dsh-uak-vendorDot,.dsh-uak-summaryDot { width:7px; height:7px; flex:none; border-radius:50%; background:#e0433f; }
-.dsh-uak-vendorDot[data-state=connected],.dsh-uak-summaryDot[data-state=connected] { background:#2fa24c; }
-.dsh-uak-vendorStatus { color:#e0433f; }
-.dsh-uak-vendorStatus[data-state=connected] { color:#2fa24c; }
-.dsh-uak-authButton { flex:none; padding:3px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; }
-.dsh-uak-authButton[data-primary=true] { border-color:var(--dsw-alias-state-business-primary); background:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-on-business-primary,#fff); }
-.dsh-uak-authButton[data-active=true] { border-color:var(--dsw-alias-state-business-primary); }
-.dsh-uak-authButton:disabled { cursor:default; opacity:.55; }
-.dsh-uak-vendorPanel { display:flex; flex-direction:column; gap:9px; margin:4px 8px 8px; padding:10px 12px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md,8px); background:var(--dsw-alias-bg-sunken,transparent); }
-.dsh-uak-summaryPlan { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--dsw-alias-label-secondary); font-size:12px; }
-.dsh-uak-summaryQuota { display:flex; align-items:center; gap:8px; min-width:0; overflow-x:auto; font-size:12px; white-space:nowrap; }
-.dsh-uak-summaryQuota time { flex:none; color:var(--dsw-alias-label-caption); font-variant-numeric:tabular-nums; }
-.dsh-uak-summaryPercent { flex:0 1 auto; min-width:52px; max-width:45%; overflow:hidden; text-align:center; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-primary); font-variant-numeric:tabular-nums; font-weight:600; }
-.dsh-uak-summaryResetCaption { flex:1; text-align:right; color:var(--dsw-alias-label-caption); }
-.dsh-uak-summaryDivider { flex:none; color:var(--dsw-alias-border-l2); }
-.dsh-uak-keyTitle { display:flex; align-items:center; justify-content:space-between; min-height:24px; font-size:12px; font-weight:600; }
-.dsh-uak-eyeButton { width:28px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
-.dsh-uak-keyLine { display:flex; align-items:center; gap:7px; }
-.dsh-uak-keyLine .dsh-uak-authInput { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
-.dsh-uak-groupTabs { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
-.dsh-uak-authForm { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-.dsh-uak-authActions { flex-wrap:nowrap; overflow-x:auto; padding-top:2px; }
-.dsh-uak-authActions > * { flex:none; }
-.dsh-uak-authLink { display:inline-flex; align-items:center; text-decoration:none; }
-.dsh-uak-authInput { box-sizing:border-box; min-width:0; flex:1; padding:5px 9px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-sunken,transparent); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; }
-.dsh-uak-authArea { min-height:64px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
-.dsh-uak-authCode { font:600 15px/20px ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.08em; }
-.dsh-uak-authError { color:#e0433f; font-size:12px; line-height:17px; }
-.dsh-uak-authEmpty { padding:12px; color:var(--dsw-alias-label-tertiary); font-size:12px; }
+.dsh-dsm-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dsh-dsm-auth h2,.dsh-dsm-auth p { margin:0; }
+.dsh-dsm-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
+.dsh-dsm-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
+.dsh-dsm-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
+.dsh-dsm-manageSection { display:flex; flex-direction:column; gap:5px; }
+.dsh-dsm-manageTitle { margin:4px 2px 0; color:var(--dsw-alias-label-secondary); font-size:12px; font-weight:600; }
+.dsh-dsm-manageDrop { min-height:42px; border:1px dashed var(--dsw-alias-border-l2); border-radius:8px; }
+.dsh-dsm-manageDrop .dsh-dsm-authList { border:0; }
+.dsh-dsm-vendorRow { display:flex; align-items:center; gap:9px; min-height:38px; padding:6px 12px; border-top:1px solid var(--dsw-alias-border-l2); cursor:pointer; }
+.dsh-dsm-vendorRow:first-child { border-top:0; }
+.dsh-dsm-vendorRow[data-managing=true] { background:var(--dsw-alias-bg-sunken,transparent); cursor:default; }
+.dsh-dsm-vendorName { min-width:0; flex:1; overflow:hidden; font-size:13px; line-height:18px; text-overflow:ellipsis; white-space:nowrap; }
+.dsh-dsm-vendorHandle { flex:none; width:20px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-caption); cursor:grab; user-select:none; }
+.dsh-dsm-vendorHandle:active { cursor:grabbing; }
+.dsh-dsm-vendorDot,.dsh-dsm-summaryDot { width:7px; height:7px; flex:none; border-radius:50%; background:#e0433f; }
+.dsh-dsm-vendorDot[data-state=connected],.dsh-dsm-summaryDot[data-state=connected] { background:#2fa24c; }
+.dsh-dsm-vendorStatus { color:#e0433f; }
+.dsh-dsm-vendorStatus[data-state=connected] { color:#2fa24c; }
+.dsh-dsm-authButton { flex:none; padding:3px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:transparent; color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; line-height:18px; cursor:pointer; white-space:nowrap; }
+.dsh-dsm-authButton[data-primary=true] { border-color:var(--dsw-alias-state-business-primary); background:var(--dsw-alias-state-business-primary); color:var(--dsw-alias-on-business-primary,#fff); }
+.dsh-dsm-authButton[data-active=true] { border-color:var(--dsw-alias-state-business-primary); }
+.dsh-dsm-authButton:disabled { cursor:default; opacity:.55; }
+.dsh-dsm-vendorPanel { display:flex; flex-direction:column; gap:9px; margin:4px 8px 8px; padding:10px 12px 12px; border:1px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md,8px); background:var(--dsw-alias-bg-sunken,transparent); }
+.dsh-dsm-summaryPlan { display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--dsw-alias-label-secondary); font-size:12px; }
+.dsh-dsm-summaryQuota { display:flex; align-items:center; gap:8px; min-width:0; overflow-x:auto; font-size:12px; white-space:nowrap; }
+.dsh-dsm-summaryQuota time { flex:none; color:var(--dsw-alias-label-caption); font-variant-numeric:tabular-nums; }
+.dsh-dsm-summaryPercent { flex:0 1 auto; min-width:52px; max-width:45%; overflow:hidden; text-align:center; text-overflow:ellipsis; white-space:nowrap; color:var(--dsw-alias-label-primary); font-variant-numeric:tabular-nums; font-weight:600; }
+.dsh-dsm-summaryResetCaption { flex:1; text-align:right; color:var(--dsw-alias-label-caption); }
+.dsh-dsm-summaryDivider { flex:none; color:var(--dsw-alias-border-l2); }
+.dsh-dsm-keyTitle { display:flex; align-items:center; justify-content:space-between; min-height:24px; font-size:12px; font-weight:600; }
+.dsh-dsm-eyeButton { width:28px; height:24px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); cursor:pointer; }
+.dsh-dsm-keyLine { display:flex; align-items:center; gap:7px; }
+.dsh-dsm-keyLine .dsh-dsm-authInput { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.dsh-dsm-groupTabs { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.dsh-dsm-authForm { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dsh-dsm-authActions { flex-wrap:nowrap; overflow-x:auto; padding-top:2px; }
+.dsh-dsm-authActions > * { flex:none; }
+.dsh-dsm-authLink { display:inline-flex; align-items:center; text-decoration:none; }
+.dsh-dsm-authInput { box-sizing:border-box; min-width:0; flex:1; padding:5px 9px; border:1px solid var(--dsw-alias-border-l2); border-radius:6px; background:var(--dsw-alias-bg-sunken,transparent); color:var(--dsw-alias-label-primary); font:inherit; font-size:12px; }
+.dsh-dsm-authArea { min-height:64px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.dsh-dsm-authCode { font:600 15px/20px ui-monospace,SFMono-Regular,Consolas,monospace; letter-spacing:.08em; }
+.dsh-dsm-authError { color:#e0433f; font-size:12px; line-height:17px; }
+.dsh-dsm-authEmpty { padding:12px; color:var(--dsw-alias-label-tertiary); font-size:12px; }
 `;
 
         function VendorRow(props) {
@@ -2080,7 +2080,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 onDragStart, onDrop, onDragEnd } = props;
             const verified = account?.verified === true;
             return react.createElement("div", {
-                className: "dsh-uak-vendorRow",
+                className: "dsh-dsm-vendorRow",
                 "data-vendor": vendor.id,
                 "data-managing": managing ? "true" : "false",
                 role: managing ? undefined : "button",
@@ -2098,23 +2098,23 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 onDrop: managing ? (event) => onDrop(event, vendor.id) : undefined
             },
             managing ? react.createElement("button", {
-                type: "button", className: "dsh-uak-vendorHandle",
+                type: "button", className: "dsh-dsm-vendorHandle",
                 "aria-label": `拖动 ${vendor.name}`, draggable: true,
                 onDragStart: (event) => onDragStart(event, vendor.id), onDragEnd
             }, "☰") : null,
             react.createElement("span", {
-                className: "dsh-uak-vendorDot",
+                className: "dsh-dsm-vendorDot",
                 "data-state": verified ? "connected" : "error",
                 "aria-hidden": true
             }),
-            react.createElement("span", { className: "dsh-uak-vendorName" }, vendor.name),
+            react.createElement("span", { className: "dsh-dsm-vendorName" }, vendor.name),
             !managing && vendorApiManageable(vendor) ? react.createElement("button", {
-                type: "button", className: "dsh-uak-authButton",
+                type: "button", className: "dsh-dsm-authButton",
                 "data-active": account?.apiConfigured === true,
                 onClick: (event) => { event.stopPropagation(); onToggleApi(vendor.id); }
             }, "API") : null,
             !managing ? react.createElement("button", {
-                type: "button", className: "dsh-uak-authButton dsh-uak-vendorStatus",
+                type: "button", className: "dsh-dsm-authButton dsh-dsm-vendorStatus",
                 "data-state": verified ? "connected" : "error",
                 "data-active": active, disabled: busy,
                 onClick: (event) => { event.stopPropagation(); onToggle(vendor.id); }
@@ -2149,7 +2149,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
                     return Promise.reject(new Error("订阅认证服务不可用"));
                 }
-                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapKimiRpc);
+                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapSubscriptionRpc);
             }, [rpc]);
 
             const loadAll = react.useCallback(() => {
@@ -2170,29 +2170,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, [loadAll]);
 
             react.useEffect(() => {
-                for (const vendor of SUBSCRIPTION_VENDORS) {
-                    if (!vendorApiManageable(vendor)) continue;
-                    try {
-                        const key = LEGACY_API_KEY_PREFIX + vendor.id;
-                        const raw = window.localStorage.getItem(key);
-                        if (raw === null) continue;
-                        const legacy = JSON.parse(raw);
-                        void call("auth/api-config/set", { vendor: vendor.id, ...legacy }).then(() => {
-                            window.localStorage.removeItem(key);
-                        }).catch(() => {});
-                    } catch {
-                        // malformed legacy state is left untouched
-                    }
-                }
-            }, [call]);
-
-            react.useEffect(() => {
                 const connected = order.filter((id) => accounts[id]?.verified === true);
                 const signature = connected.join(",");
                 if (signature === activeSignature.current) return;
                 activeSignature.current = signature;
                 writeActiveVendor(connected[0]);
-                window.dispatchEvent(new Event(KIMI_AUTH_EVENT));
+                window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
             }, [accounts, order]);
 
             react.useEffect(() => {
@@ -2406,20 +2389,20 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     ? `粘贴 ${vendor.name} OAuth JSON 或 access token`
                     : kind === "cookie" ? "粘贴完整 Cookie" : `粘贴 ${vendor.name} ${kind === "session" ? "会话 Token" : "订阅 API Key"}`;
                 return react.createElement("form", {
-                    className: "dsh-uak-authForm",
+                    className: "dsh-dsm-authForm",
                     onSubmit: (event) => saveSecret(vendor, kind, event, group)
                 },
                 isArea ? react.createElement("textarea", {
-                    className: "dsh-uak-authInput dsh-uak-authArea", value: secret,
+                    className: "dsh-dsm-authInput dsh-dsm-authArea", value: secret,
                     placeholder, "aria-label": placeholder,
                     onChange: (event) => setSecret(event.currentTarget.value)
                 }) : react.createElement("input", {
-                    className: "dsh-uak-authInput", type: "password", value: secret,
+                    className: "dsh-dsm-authInput", type: "password", value: secret,
                     autoComplete: "off", spellCheck: false, placeholder, "aria-label": placeholder,
                     onChange: (event) => setSecret(event.currentTarget.value)
                 }),
                 react.createElement("button", {
-                    type: "submit", className: "dsh-uak-authButton", "data-primary": "true",
+                    type: "submit", className: "dsh-dsm-authButton", "data-primary": "true",
                     disabled: busyVendor !== undefined || secret.trim().length === 0
                 }, busyVendor === vendor.id ? "验证中…" : "保存并验证"));
             };
@@ -2442,23 +2425,23 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const key = apiKeys[vendor.id] ?? "";
                 const visible = visibleKey === vendor.id;
                 return react.createElement(react.Fragment, null,
-                    react.createElement("div", { className: "dsh-uak-keyTitle" },
+                    react.createElement("div", { className: "dsh-dsm-keyTitle" },
                         react.createElement("span", null, "API Key"),
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-eyeButton",
+                            type: "button", className: "dsh-dsm-eyeButton",
                             "aria-label": visible ? "隐藏 API Key" : "显示 API Key",
                             disabled: !key,
                             onClick: () => setVisibleKey(visible ? undefined : vendor.id)
                         }, "👁")),
-                    react.createElement("div", { className: "dsh-uak-keyLine" },
+                    react.createElement("div", { className: "dsh-dsm-keyLine" },
                         react.createElement("input", {
-                            className: "dsh-uak-authInput", readOnly: true, tabIndex: 0,
+                            className: "dsh-dsm-authInput", readOnly: true, tabIndex: 0,
                             "aria-label": `${vendor.name} API Key`,
                             value: visible ? key : "*".repeat(key.length),
                             placeholder: key ? undefined : "读取中或不可用"
                         }),
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", disabled: !key,
+                            type: "button", className: "dsh-dsm-authButton", disabled: !key,
                             onClick: () => copyApiKey(vendor)
                         }, copiedKey === vendor.id ? "已复制" : "复制")));
             };
@@ -2477,11 +2460,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const actions = [];
                 if (account?.configured) {
                     actions.push(react.createElement("button", {
-                        key: "validate", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "validate", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, () => call("auth/validate", { vendor: vendor.id, group: group?.id }))
                     }, "重新验证"));
                     actions.push(react.createElement("button", {
-                        key: "logout", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "logout", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, async () => {
                             await call("auth/logout", { vendor: vendor.id });
                             closePanel();
@@ -2490,13 +2473,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 }
                 if (vendor.cli) {
                     actions.push(react.createElement("button", {
-                        key: "cli", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                        key: "cli", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                         onClick: () => run(vendor, () => call("auth/cli/import", { vendor: vendor.id }))
                     }, `从 ${vendor.cli.label} 导入并验证`));
                 }
                 if (vendorSupports(vendor, "device")) {
                     actions.push(react.createElement("button", {
-                        key: "device", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined || isFlow,
+                        key: "device", type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined || isFlow,
                         onClick: () => startDevice(vendor)
                     }, isBrowserLogin
                         ? (isFlow ? "等待浏览器授权…" : "使用 Mistral 浏览器登录")
@@ -2505,89 +2488,89 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const consoleUrl = safeVendorLoginUrl(vendor.consoleUrl, vendor);
                 if (consoleUrl) {
                     actions.push(react.createElement("a", {
-                        key: "console", className: "dsh-uak-authButton dsh-uak-authLink",
+                        key: "console", className: "dsh-dsm-authButton dsh-dsm-authLink",
                         href: consoleUrl, target: "_blank", rel: "noreferrer"
                     }, "打开官方控制台"));
                 }
-                return react.createElement("div", { className: "dsh-uak-vendorPanel", key: `auth:${vendor.id}` },
-                    react.createElement("div", { className: "dsh-uak-summaryPlan" },
+                return react.createElement("div", { className: "dsh-dsm-vendorPanel", key: `auth:${vendor.id}` },
+                    react.createElement("div", { className: "dsh-dsm-summaryPlan" },
                         react.createElement("span", null, `套餐：${plan ?? "—"}`),
                         react.createElement("span", {
-                            className: "dsh-uak-summaryDot",
+                            className: "dsh-dsm-summaryDot",
                             "data-state": account?.verified ? "connected" : "error",
                             "aria-label": account?.verified ? "已验证" : "未验证"
                         })),
-                    react.createElement("div", { className: "dsh-uak-summaryQuota" },
+                    react.createElement("div", { className: "dsh-dsm-summaryQuota" },
                         react.createElement("span", null, quotaWindowLabel(row)),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
-                        react.createElement("span", { className: "dsh-uak-summaryPercent" }, quotaRowText(row)),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
-                        react.createElement("span", { className: "dsh-uak-summaryResetCaption" }, "距现在最近的重置时间"),
-                        react.createElement("span", { className: "dsh-uak-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryPercent" }, quotaRowText(row)),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
+                        react.createElement("span", { className: "dsh-dsm-summaryResetCaption" }, "距现在最近的重置时间"),
+                        react.createElement("span", { className: "dsh-dsm-summaryDivider", "aria-hidden": true }, "|"),
                         react.createElement("time", { dateTime: row?.resetAt }, formatSummaryReset(row?.resetAt))),
                     Array.isArray(usage?.details) && usage.details.length > 0
-                        ? react.createElement("div", { className: "dsh-uak-groupTabs" },
+                        ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
                             usage.details.map((detail) => react.createElement("span", {
-                                className: "dsh-uak-authHint", key: `detail:${detail.label}`
+                                className: "dsh-dsm-authHint", key: `detail:${detail.label}`
                             }, `${detail.label}：${detail.text}`)))
                         : null,
                     keySection(vendor),
-                    react.createElement("p", { className: "dsh-uak-authHint" }, vendor.authHint),
+                    react.createElement("p", { className: "dsh-dsm-authHint" }, vendor.authHint),
                     vendor.quotaKind === "amount"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "该订阅只有月度窗口，接口返回的是等价额度（金额 / credits）而不是百分比；卡片显示剩余等价额度，百分比仅作为条形图参考。")
                         : null,
                     vendor.quotaSource === "community"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "额度来自厂商内部或社区逆向的只读接口；读取失败时会显示真实错误。")
                         : null,
                     vendor.quotaSource === "none"
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             "凭据由 Host 保存并做 API 可用性验证。")
                         : null,
                     providerNeedsManualModelSetup(vendor)
-                        ? react.createElement("p", { className: "dsh-uak-authHint" },
+                        ? react.createElement("p", { className: "dsh-dsm-authHint" },
                             vendorUsesConsoleApiKey(vendor)
                                 ? "该订阅的 API Key 由你在官方控制台自行创建，本插件不会替你配置模型或 provider；创建后请到 DSH 设置 → 模型 手动添加。"
                                 : "本插件不会替你配置模型或 provider；请在 DSH 设置 → 模型 中手动配置。")
-                        : react.createElement("p", { className: "dsh-uak-authHint" },
-                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；其余模型设置仍可在 DSH 设置 → 模型 中调整。"),
-                    vendor.groups ? react.createElement("div", { className: "dsh-uak-groupTabs" },
-                        vendor.groups.map((entry) => react.createElement("span", { className: "dsh-uak-authHint", key: entry.id },
+                        : react.createElement("p", { className: "dsh-dsm-authHint" },
+                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“订阅模型”页面继续增删或编辑模型。"),
+                    vendor.groups ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
+                        vendor.groups.map((entry) => react.createElement("span", { className: "dsh-dsm-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
-                    isFlow ? react.createElement("div", { className: "dsh-uak-authForm" },
+                    isFlow ? react.createElement("div", { className: "dsh-dsm-authForm" },
                         flow.deviceCode?.userCode
                             ? react.createElement(react.Fragment, null,
-                                react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
-                                react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode.userCode))
-                            : react.createElement("span", { className: "dsh-uak-authHint" }, "请在浏览器打开授权链接并同意登录："),
+                                react.createElement("span", { className: "dsh-dsm-authHint" }, "设备代码："),
+                                react.createElement("span", { className: "dsh-dsm-authCode" }, flow.deviceCode.userCode))
+                            : react.createElement("span", { className: "dsh-dsm-authHint" }, "请在浏览器打开授权链接并同意登录："),
                         loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, isBrowserLogin ? "打开 Mistral 登录页" : "打开登录页") : null,
-                        react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
+                        react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
                     vendorSupports(vendor, "oauth") ? secretPanel(vendor, "oauth") : null,
                     vendorSupports(vendor, "session") ? secretPanel(vendor, "session") : null,
                     vendorSupports(vendor, "cookie") ? secretPanel(vendor, "cookie") : null,
                     vendorSupports(vendor, "api-key") && !vendor.groups ? secretPanel(vendor, "api-key") : null,
                     vendor.groups ? vendor.groups.map((entry) => react.createElement("div", { key: `save:${entry.id}` },
-                        react.createElement("p", { className: "dsh-uak-authHint" }, `${entry.name} API Key`),
+                        react.createElement("p", { className: "dsh-dsm-authHint" }, `${entry.name} API Key`),
                         secretPanel(vendor, "api-key", entry.id))) : null,
-                    summary?.error ? react.createElement("p", { className: "dsh-uak-authError" }, summary.error) : null,
-                    error === undefined ? null : react.createElement("p", { className: "dsh-uak-authError", role: "alert" }, error),
-                    actions.length > 0 ? react.createElement("div", { className: "dsh-uak-authForm dsh-uak-authActions" }, actions) : null);
+                    summary?.error ? react.createElement("p", { className: "dsh-dsm-authError" }, summary.error) : null,
+                    error === undefined ? null : react.createElement("p", { className: "dsh-dsm-authError", role: "alert" }, error),
+                    actions.length > 0 ? react.createElement("div", { className: "dsh-dsm-authForm dsh-dsm-authActions" }, actions) : null);
             };
 
             const apiPanel = (vendor) => {
                 const form = apiForm ?? { label: "", endpoint: "", apiKey: "" };
                 const update = (patch) => setApiForm({ ...form, ...patch });
-                return react.createElement("div", { className: "dsh-uak-vendorPanel", key: `api:${vendor.id}` },
-                    react.createElement("p", { className: "dsh-uak-authHint" },
+                return react.createElement("div", { className: "dsh-dsm-vendorPanel", key: `api:${vendor.id}` },
+                    react.createElement("p", { className: "dsh-dsm-authHint" },
                         "API 管理只保存到 DSH Host 凭据服务。留空 API Key 可保留已有密钥；地址必须使用 HTTPS。"),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
-                        react.createElement("input", { className: "dsh-uak-authInput", value: form.label, placeholder: "名称", "aria-label": `${vendor.name} API 名称`, onChange: (event) => update({ label: event.currentTarget.value }) }),
-                        react.createElement("input", { className: "dsh-uak-authInput", value: form.endpoint, placeholder: "https://example.com/v1", "aria-label": `${vendor.name} API 地址`, onChange: (event) => update({ endpoint: event.currentTarget.value }) }),
-                        react.createElement("input", { className: "dsh-uak-authInput", type: "password", value: form.apiKey, autoComplete: "off", placeholder: accounts[vendor.id]?.apiConfigured ? "留空保留已有 Key" : "API Key", "aria-label": `${vendor.name} API Key`, onChange: (event) => update({ apiKey: event.currentTarget.value }) })),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
+                        react.createElement("input", { className: "dsh-dsm-authInput", value: form.label, placeholder: "名称", "aria-label": `${vendor.name} API 名称`, onChange: (event) => update({ label: event.currentTarget.value }) }),
+                        react.createElement("input", { className: "dsh-dsm-authInput", value: form.endpoint, placeholder: "https://example.com/v1", "aria-label": `${vendor.name} API 地址`, onChange: (event) => update({ endpoint: event.currentTarget.value }) }),
+                        react.createElement("input", { className: "dsh-dsm-authInput", type: "password", value: form.apiKey, autoComplete: "off", placeholder: accounts[vendor.id]?.apiConfigured ? "留空保留已有 Key" : "API Key", "aria-label": `${vendor.name} API Key`, onChange: (event) => update({ apiKey: event.currentTarget.value }) })),
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", "data-primary": "true", disabled: busyVendor !== undefined,
+                            type: "button", className: "dsh-dsm-authButton", "data-primary": "true", disabled: busyVendor !== undefined,
                             onClick: () => run(vendor, async () => {
                                 await call("auth/api-config/set", { vendor: vendor.id, ...form });
                                 setApiForm(undefined);
@@ -2595,15 +2578,15 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                             })
                         }, "保存"),
                         accounts[vendor.id]?.apiConfigured ? react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined,
+                            type: "button", className: "dsh-dsm-authButton", disabled: busyVendor !== undefined,
                             onClick: () => run(vendor, async () => {
                                 await call("auth/api-config/delete", { vendor: vendor.id });
                                 setApiForm(undefined);
                                 closePanel();
                             })
                         }, "删除") : null,
-                        react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => { setApiForm(undefined); closePanel(); } }, "取消")),
-                    error === undefined ? null : react.createElement("p", { className: "dsh-uak-authError" }, error));
+                        react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: () => { setApiForm(undefined); closePanel(); } }, "取消")),
+                    error === undefined ? null : react.createElement("p", { className: "dsh-dsm-authError" }, error));
             };
 
             const renderVendor = (id, isManaging, section) => {
@@ -2638,7 +2621,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             };
 
             const manageList = (ids, section) => react.createElement("div", {
-                className: "dsh-uak-manageDrop",
+                className: "dsh-dsm-manageDrop",
                 onDragOver: (event) => event.preventDefault(),
                 onDrop: (event) => {
                     event.preventDefault();
@@ -2646,36 +2629,874 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     dragId.current = undefined;
                 }
             }, ids.length > 0
-                ? react.createElement("div", { className: "dsh-uak-authList" }, ids.map((id) => renderVendor(id, true, section)))
-                : react.createElement("div", { className: "dsh-uak-authEmpty" }, "拖动厂商到这里"));
+                ? react.createElement("div", { className: "dsh-dsm-authList" }, ids.map((id) => renderVendor(id, true, section)))
+                : react.createElement("div", { className: "dsh-dsm-authEmpty" }, "拖动厂商到这里"));
 
-            return react.createElement("section", { className: "dsh-uak-auth", "data-dsh-plugin": name },
-                react.createElement("div", { className: "dsh-uak-nativeGuide" },
+            return react.createElement("section", { className: "dsh-dsm-auth", "data-dsh-plugin": name },
+                react.createElement("div", { className: "dsh-dsm-nativeGuide" },
                     "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
-                react.createElement("div", { className: "dsh-uak-authHead" },
+                react.createElement("div", { className: "dsh-dsm-authHead" },
                     react.createElement("h2", null, "订阅认证"),
-                    react.createElement("div", { className: "dsh-uak-authForm" },
-                        managing ? react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: restoreDefaults }, "恢复默认") : null,
+                    react.createElement("div", { className: "dsh-dsm-authForm" },
+                        managing ? react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: restoreDefaults }, "恢复默认") : null,
                         react.createElement("button", {
-                            type: "button", className: "dsh-uak-authButton", "data-active": managing,
+                            type: "button", className: "dsh-dsm-authButton", "data-active": managing,
                             onClick: managing ? saveManaging : startManaging
                         }, managing ? "保存" : "管理"))),
-                react.createElement("p", { className: "dsh-uak-authHint" },
-                    "模型、图片、上下文与思考强度请在 DSH 原生模型设置中管理。厂商凭据与账户摘要在此展开。"),
-                react.createElement("p", { className: "dsh-uak-authHint" },
+                react.createElement("p", { className: "dsh-dsm-authHint" },
+                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请前往设置 → 订阅模型编辑。厂商凭据与账户摘要在此展开。"),
+                react.createElement("p", { className: "dsh-dsm-authHint" },
                     "订阅按提供商精确匹配：只有当前模型所属的 provider 完全属于某厂商时，侧栏卡片才显示该厂商的额度；第三方中转商提供的同款模型（例如中转来的 GLM）不会切换订阅套餐。"),
                 managing
                     ? react.createElement(react.Fragment, null,
-                        react.createElement("p", { className: "dsh-uak-authHint" }, "在显示和隐藏栏目之间拖动厂商，点击保存后应用。"),
-                        react.createElement("div", { className: "dsh-uak-manageSection" },
-                            react.createElement("div", { className: "dsh-uak-manageTitle" }, "显示"),
+                        react.createElement("p", { className: "dsh-dsm-authHint" }, "在显示和隐藏栏目之间拖动厂商，点击保存后应用。"),
+                        react.createElement("div", { className: "dsh-dsm-manageSection" },
+                            react.createElement("div", { className: "dsh-dsm-manageTitle" }, "显示"),
                             manageList(draftOrder, "visible")),
-                        react.createElement("div", { className: "dsh-uak-manageSection" },
-                            react.createElement("div", { className: "dsh-uak-manageTitle" }, "隐藏"),
+                        react.createElement("div", { className: "dsh-dsm-manageSection" },
+                            react.createElement("div", { className: "dsh-dsm-manageTitle" }, "隐藏"),
                             manageList(draftHidden, "hidden")))
                     : order.length > 0
-                        ? react.createElement("div", { className: "dsh-uak-authList" }, order.map((id) => renderVendor(id, false, "visible")))
-                        : react.createElement("div", { className: "dsh-uak-authEmpty" }, "所有厂商均已隐藏，点击“管理”恢复显示。"));
+                        ? react.createElement("div", { className: "dsh-dsm-authList" }, order.map((id) => renderVendor(id, false, "visible")))
+                        : react.createElement("div", { className: "dsh-dsm-authEmpty" }, "所有厂商均已隐藏，点击“管理”恢复显示。"));
+        }
+        //#endregion
+
+        //#region client/model-settings.js
+// Native-parity subscription model & provider editor mounted under settings.section.
+        const PROTOCOL_LABELS = Object.freeze({
+            responses: "OpenAI Responses",
+            "chat-completions": "OpenAI Chat Completions",
+            messages: "Anthropic Messages"
+        });
+        const REPLAY_POLICY_LABELS = Object.freeze({
+            keep: "保留原文",
+            drop: "丢弃历史助手文本",
+            user: "改写为用户消息"
+        });
+        const EFFORT_PRESETS = Object.freeze(["off", "low", "medium", "high", "max"]);
+
+        function cloneModelEntry(model) {
+            const rawEfforts = Array.isArray(model?.reasoning?.efforts)
+                ? model.reasoning.efforts
+                : (Array.isArray(model?.efforts) ? model.efforts : []);
+            const efforts = rawEfforts.map((effort) => ({
+                id: String(effort?.id ?? ""),
+                name: String(effort?.name ?? effort?.id ?? "")
+            }));
+            const image = typeof model?.image === "boolean"
+                ? model.image
+                : Array.isArray(model?.inputModalities) && model.inputModalities.includes("image");
+            const reasoningEnabled = typeof model?.reasoningEnabled === "boolean"
+                ? model.reasoningEnabled
+                : model?.reasoning?.enabled === true;
+            const rawDefault = typeof model?.defaultEffort === "string"
+                ? model.defaultEffort
+                : model?.reasoning?.defaultEffort;
+            return {
+                id: String(model?.id ?? ""),
+                name: String(model?.name ?? model?.id ?? ""),
+                contextWindow: Number.isFinite(Number(model?.contextWindow)) && Number(model.contextWindow) > 0
+                    ? Number(model.contextWindow)
+                    : 200_000,
+                maxTokens: Number.isFinite(Number(model?.maxTokens)) && Number(model.maxTokens) > 0
+                    ? Number(model.maxTokens)
+                    : "",
+                image,
+                reasoningEnabled,
+                efforts,
+                defaultEffort: typeof rawDefault === "string" && rawDefault.length > 0
+                    ? rawDefault
+                    : (efforts[0]?.id ?? "")
+            };
+        }
+
+        function modelDraftFromProvider(provider) {
+            return {
+                provider: provider.provider,
+                enabled: provider.enabled !== false,
+                displayName: String(provider.displayName ?? provider.defaultDisplayName ?? provider.provider),
+                baseURL: String(provider.baseURL ?? provider.defaultBaseURL ?? ""),
+                allowCustomBaseURL: provider.allowCustomBaseURL === true,
+                protocol: provider.protocol ?? provider.supportedProtocols?.[0] ?? "responses",
+                replayReasoning: provider.replayReasoning === true,
+                assistantTextReplay: provider.assistantTextReplay ?? "keep",
+                streamIdleTimeoutMs: Number.isFinite(Number(provider.streamIdleTimeoutMs)) && Number(provider.streamIdleTimeoutMs) > 0
+                    ? Number(provider.streamIdleTimeoutMs)
+                    : 300_000,
+                ...(provider.mistral ? {
+                    mistral: {
+                        injectCallSource: provider.mistral.injectCallSource !== false,
+                        onUnknownEntitlement: provider.mistral.onUnknownEntitlement === "inject" ? "inject" : "passthrough"
+                    }
+                } : {}),
+                customized: provider.customized === true,
+                models: Array.isArray(provider.models) ? provider.models.map(cloneModelEntry) : []
+            };
+        }
+
+        function reorderList(list, fromIndex, toIndex) {
+            if (!Array.isArray(list)) return [];
+            if (fromIndex < 0 || toIndex < 0 || fromIndex >= list.length || toIndex >= list.length || fromIndex === toIndex) {
+                return list;
+            }
+            const next = [...list];
+            const [moved] = next.splice(fromIndex, 1);
+            next.splice(toIndex, 0, moved);
+            return next;
+        }
+
+        function mergeDiscoveredModels(existingModels, discoveredModels) {
+            const existingById = new Map((Array.isArray(existingModels) ? existingModels : [])
+                .map((item) => [String(item?.id ?? "").trim(), cloneModelEntry(item)]));
+            const seen = new Set();
+            const merged = [];
+            for (const raw of (Array.isArray(discoveredModels) ? discoveredModels : [])) {
+                const candidate = cloneModelEntry(raw);
+                const id = candidate.id.trim();
+                if (!id || seen.has(id)) continue;
+                seen.add(id);
+                const prev = existingById.get(id);
+                if (prev !== undefined) {
+                    merged.push({
+                        ...prev,
+                        contextWindow: candidate.contextWindow || prev.contextWindow,
+                        ...(prev.maxTokens !== "" ? {} : { maxTokens: candidate.maxTokens })
+                    });
+                } else {
+                    merged.push(candidate);
+                }
+            }
+            return merged;
+        }
+
+        function validateModelDraft(draft, meta) {
+            if (!draft || typeof draft !== "object") return "配置草稿无效";
+            const urlText = String(draft.baseURL ?? "").trim();
+            if (urlText.length === 0) return "API 地址不能为空";
+            let parsedUrl;
+            try {
+                parsedUrl = new URL(urlText);
+            } catch {
+                return "API 地址必须是有效的 http(s) URL";
+            }
+            if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+                return "API 地址必须使用 https 或 http 协议";
+            }
+            if (draft.allowCustomBaseURL !== true && meta?.origin && parsedUrl.origin !== meta.origin) {
+                return `API 地址域名与官方 (${meta.origin}) 不一致，请勾选“允许非官方域名”`;
+            }
+            const timeout = Number(draft.streamIdleTimeoutMs);
+            if (!Number.isFinite(timeout) || timeout <= 0) return "流空闲超时必须是正数";
+            const seen = new Set();
+            for (let index = 0; index < (draft.models?.length ?? 0); index += 1) {
+                const entry = draft.models[index];
+                const id = String(entry?.id ?? "").trim();
+                if (id.length === 0) return `第 ${index + 1} 个模型的 ID 不能为空`;
+                if (seen.has(id)) return `模型 ID "${id}" 重复`;
+                seen.add(id);
+                const ctxLen = Number(entry.contextWindow);
+                if (!Number.isSafeInteger(ctxLen) || ctxLen < 1) return `模型 "${id}" 的上下文窗口必须是正整数`;
+                if (entry.maxTokens !== "" && entry.maxTokens !== undefined && entry.maxTokens !== null) {
+                    const maxTok = Number(entry.maxTokens);
+                    if (!Number.isSafeInteger(maxTok) || maxTok < 1) return `模型 "${id}" 的最大输出 token 数必须是正整数`;
+                }
+                if (entry.reasoningEnabled) {
+                    if (!Array.isArray(entry.efforts) || entry.efforts.length === 0) {
+                        return `模型 "${id}" 已启用推理等级，请至少添加一个档位`;
+                    }
+                    const effortIds = new Set();
+                    for (const effort of entry.efforts) {
+                        const eid = String(effort?.id ?? "").trim();
+                        if (eid.length === 0) return `模型 "${id}" 存在空的推理档位参数值`;
+                        if (effortIds.has(eid)) return `模型 "${id}" 的推理档位 "${eid}" 重复`;
+                        effortIds.add(eid);
+                    }
+                }
+            }
+            return undefined;
+        }
+
+        function serializeModelDraft(draft) {
+            return {
+                provider: draft.provider,
+                enabled: draft.enabled,
+                displayName: draft.displayName,
+                baseURL: draft.baseURL,
+                allowCustomBaseURL: draft.allowCustomBaseURL,
+                protocol: draft.protocol,
+                replayReasoning: draft.replayReasoning,
+                assistantTextReplay: draft.assistantTextReplay,
+                streamIdleTimeoutMs: Number(draft.streamIdleTimeoutMs),
+                ...(draft.mistral ? { mistral: draft.mistral } : {}),
+                customized: draft.customized,
+                ...(draft.customized ? {
+                    models: draft.models.map((entry) => {
+                        const efforts = entry.efforts.map((effort) => ({
+                            id: String(effort.id).trim(),
+                            name: String(effort.name || effort.id).trim()
+                        }));
+                        const defaultEffort = efforts.some((item) => item.id === entry.defaultEffort)
+                            ? entry.defaultEffort
+                            : efforts[0]?.id;
+                        return {
+                            id: String(entry.id).trim(),
+                            name: String(entry.name || entry.id).trim(),
+                            contextWindow: Number(entry.contextWindow),
+                            ...(entry.maxTokens !== "" && entry.maxTokens !== undefined && entry.maxTokens !== null
+                                ? { maxTokens: Number(entry.maxTokens) }
+                                : {}),
+                            inputModalities: entry.image ? ["text", "image"] : ["text"],
+                            reasoning: {
+                                enabled: entry.reasoningEnabled === true,
+                                efforts,
+                                ...(defaultEffort !== undefined ? { defaultEffort } : {})
+                            }
+                        };
+                    })
+                } : {})
+            };
+        }
+
+        const modelSettingsCss = `
+.dsh-dsm-models { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-modelsHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dsh-dsm-models h2,.dsh-dsm-models p { margin:0; }
+.dsh-dsm-models h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-routeCard { border:1px solid var(--dsw-alias-border-l2); border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); overflow:hidden; }
+.dsh-dsm-routeHeader { display:flex; align-items:center; gap:8px; min-height:42px; padding:8px 12px; }
+.dsh-dsm-routeTitle { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-routeTag { padding:1px 6px; border:1px solid var(--dsw-alias-border-l2); border-radius:4px; color:var(--dsw-alias-label-tertiary); font-size:11px; line-height:16px; }
+.dsh-dsm-routeSpacer { flex:1; }
+.dsh-dsm-routeId { color:var(--dsw-alias-label-caption); font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; }
+.dsh-dsm-routeBody { display:flex; flex-direction:column; gap:12px; padding:12px; border-top:1px solid var(--dsw-alias-border-l2); background:var(--dsw-alias-bg-sunken,transparent); }
+.dsh-dsm-fieldGroup { display:flex; flex-direction:column; gap:5px; }
+.dsh-dsm-fieldLabel { font-size:12px; font-weight:500; color:var(--dsw-alias-label-secondary); }
+.dsh-dsm-grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.dsh-dsm-collapseToggle { display:inline-flex; align-items:center; gap:6px; padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; font-weight:500; cursor:pointer; text-align:left; }
+.dsh-dsm-customPanel { display:flex; flex-direction:column; gap:10px; padding-left:10px; border-left:2px solid var(--dsw-alias-border-l2); }
+.dsh-dsm-catalogHead { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.dsh-dsm-catalogActions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dsh-dsm-linkButton { padding:0; border:0; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:12px; cursor:pointer; }
+.dsh-dsm-linkButton:hover:not(:disabled) { color:var(--dsw-alias-label-primary); text-decoration:underline; }
+.dsh-dsm-linkButton:disabled { opacity:.5; cursor:default; }
+.dsh-dsm-modelList { display:flex; flex-direction:column; gap:8px; }
+.dsh-dsm-modelCard { display:flex; flex-direction:column; gap:10px; padding:10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); }
+.dsh-dsm-modelTop { display:flex; align-items:center; gap:7px; }
+.dsh-dsm-iconBtn { flex:none; width:26px; height:26px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:13px; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; }
+.dsh-dsm-iconBtn:hover { background:var(--dsw-alias-border-l2); color:var(--dsw-alias-label-primary); }
+.dsh-dsm-checkRow { display:flex; align-items:center; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-checkItem { display:inline-flex; align-items:center; gap:5px; cursor:pointer; user-select:none; }
+.dsh-dsm-switchRow { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.dsh-dsm-switch { position:relative; flex:none; width:34px; height:18px; padding:0; border:0; border-radius:999px; background:var(--dsw-alias-border-l2); cursor:pointer; transition:background .15s ease; }
+.dsh-dsm-switch[aria-checked=true] { background:var(--dsw-alias-state-business-primary,#2fa24c); }
+.dsh-dsm-switchThumb { position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:#fff; transition:transform .15s ease; }
+.dsh-dsm-switch[aria-checked=true] .dsh-dsm-switchThumb { transform:translateX(16px); }
+.dsh-dsm-effortHead { display:grid; grid-template-columns:1fr 1fr auto auto; gap:8px; color:var(--dsw-alias-label-caption); font-size:11px; }
+.dsh-dsm-effortRow { display:grid; grid-template-columns:1fr 1fr auto auto; gap:8px; align-items:center; }
+.dsh-dsm-footerRow { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding-top:4px; }
+.dsh-dsm-footerBtns { display:flex; align-items:center; gap:8px; margin-left:auto; }
+`;
+
+        function PillSwitch({ checked, label, onChange }) {
+            return react.createElement("button", {
+                type: "button",
+                role: "switch",
+                className: "dsh-dsm-switch",
+                "aria-checked": checked === true,
+                "aria-label": label,
+                onClick: () => onChange(!checked)
+            }, react.createElement("span", { className: "dsh-dsm-switchThumb" }));
+        }
+
+        function SubscriptionModelSettings({ rpc }) {
+            const [providers, setProviders] = react.useState([]);
+            const [loading, setLoading] = react.useState(true);
+            const [editingProvider, setEditingProvider] = react.useState(undefined);
+            const [draft, setDraft] = react.useState(undefined);
+            const [customOpen, setCustomOpen] = react.useState(false);
+            const [expandedModels, setExpandedModels] = react.useState(() => new Set());
+            const [busyAction, setBusyAction] = react.useState(undefined);
+            const [error, setError] = react.useState(undefined);
+            const [notice, setNotice] = react.useState(undefined);
+            const dragModelIndex = react.useRef(undefined);
+
+            const call = react.useCallback((endpoint, payload = {}) => {
+                if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
+                    return Promise.reject(new Error("订阅模型服务不可用"));
+                }
+                return rpc.call(ACCOUNT_CHANNEL, endpoint, payload).then(unwrapSubscriptionRpc);
+            }, [rpc]);
+
+            const loadProviders = react.useCallback(async () => {
+                setLoading(true);
+                try {
+                    const result = await call("models/list", {});
+                    const rows = Array.isArray(result?.providers) ? result.providers : [];
+                    setProviders(rows);
+                    setError(undefined);
+                } catch (cause) {
+                    setError(cause?.message ?? "读取订阅模型配置失败");
+                } finally {
+                    setLoading(false);
+                }
+            }, [call]);
+
+            react.useEffect(() => {
+                void loadProviders();
+            }, [loadProviders]);
+
+            const openEditor = (providerEntry) => {
+                if (editingProvider === providerEntry.provider) {
+                    setEditingProvider(undefined);
+                    setDraft(undefined);
+                    setError(undefined);
+                    setNotice(undefined);
+                    return;
+                }
+                const nextDraft = modelDraftFromProvider(providerEntry);
+                setEditingProvider(providerEntry.provider);
+                setDraft(nextDraft);
+                setCustomOpen(false);
+                setExpandedModels(new Set(nextDraft.models.length > 0 ? [0] : []));
+                setError(undefined);
+                setNotice(undefined);
+            };
+
+            const closeEditor = () => {
+                setEditingProvider(undefined);
+                setDraft(undefined);
+                setError(undefined);
+            };
+
+            const updateDraft = (patch) => {
+                setDraft((prev) => (prev === undefined ? prev : { ...prev, ...patch }));
+            };
+
+            const updateModel = (index, updater) => {
+                setDraft((prev) => {
+                    if (prev === undefined) return prev;
+                    const nextModels = prev.models.map((item, idx) => (idx === index ? updater(item) : item));
+                    return { ...prev, customized: true, models: nextModels };
+                });
+            };
+
+            const removeModel = (index) => {
+                setDraft((prev) => {
+                    if (prev === undefined) return prev;
+                    const nextModels = prev.models.filter((_, idx) => idx !== index);
+                    return { ...prev, customized: true, models: nextModels };
+                });
+                setExpandedModels((prev) => {
+                    const next = new Set();
+                    for (const value of prev) {
+                        if (value < index) next.add(value);
+                        else if (value > index) next.add(value - 1);
+                    }
+                    return next;
+                });
+            };
+
+            const addModel = () => {
+                const nextIndex = draft?.models?.length ?? 0;
+                setDraft((prev) => (prev === undefined ? prev : {
+                    ...prev,
+                    customized: true,
+                    models: [
+                        ...prev.models,
+                        {
+                            id: "",
+                            name: "",
+                            contextWindow: 200_000,
+                            maxTokens: "",
+                            image: true,
+                            reasoningEnabled: false,
+                            efforts: [],
+                            defaultEffort: ""
+                        }
+                    ]
+                }));
+                setExpandedModels((prev) => new Set([...prev, nextIndex]));
+            };
+
+            const toggleModelExpand = (index) => {
+                setExpandedModels((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(index)) next.delete(index);
+                    else next.add(index);
+                    return next;
+                });
+            };
+
+            const handleDiscover = async (providerEntry) => {
+                if (draft === undefined || busyAction !== undefined) return;
+                setBusyAction("discover");
+                setError(undefined);
+                setNotice(undefined);
+                try {
+                    const res = await call("models/discover", {
+                        provider: providerEntry.provider,
+                        baseURL: draft.baseURL
+                    });
+                    const discovered = Array.isArray(res?.models) ? res.models : [];
+                    if (discovered.length === 0) {
+                        setNotice("上游未返回可用的模型列表");
+                        return;
+                    }
+                    const nextModels = mergeDiscoveredModels(draft.models, discovered);
+                    setDraft((prev) => (prev === undefined ? prev : {
+                        ...prev,
+                        customized: true,
+                        models: nextModels
+                    }));
+                    setNotice(`已获取 ${nextModels.length} 个可用模型，点击“保存”应用修改`);
+                } catch (cause) {
+                    setError(cause?.message ?? "获取可用模型失败");
+                } finally {
+                    setBusyAction(undefined);
+                }
+            };
+
+            const handleReset = async (providerEntry) => {
+                if (busyAction !== undefined) return;
+                setBusyAction("reset");
+                setError(undefined);
+                setNotice(undefined);
+                try {
+                    const res = await call("models/reset", { provider: providerEntry.provider });
+                    const updated = res?.provider;
+                    if (updated !== undefined) {
+                        setProviders((prev) => prev.map((row) => (row.provider === updated.provider ? updated : row)));
+                        setDraft(modelDraftFromProvider(updated));
+                        setNotice("已恢复默认模型目录");
+                    }
+                } catch (cause) {
+                    setError(cause?.message ?? "恢复默认模型失败");
+                } finally {
+                    setBusyAction(undefined);
+                }
+            };
+
+            const handleSave = async (providerEntry) => {
+                if (draft === undefined || busyAction !== undefined) return;
+                const validationError = validateModelDraft(draft, providerEntry);
+                if (validationError !== undefined) {
+                    setError(validationError);
+                    return;
+                }
+                setBusyAction("save");
+                setError(undefined);
+                setNotice(undefined);
+                try {
+                    const res = await call("models/save", serializeModelDraft(draft));
+                    const updated = res?.provider;
+                    if (updated !== undefined) {
+                        setProviders((prev) => prev.map((row) => (row.provider === updated.provider ? updated : row)));
+                        setDraft(modelDraftFromProvider(updated));
+                    }
+                    setNotice("模型与提供方设置已保存");
+                    setEditingProvider(undefined);
+                    setDraft(undefined);
+                } catch (cause) {
+                    setError(cause?.message ?? "保存失败");
+                } finally {
+                    setBusyAction(undefined);
+                }
+            };
+
+            const renderModelCard = (model, index) => {
+                const expanded = expandedModels.has(index);
+                return react.createElement("div", {
+                    key: `model:${index}`,
+                    className: "dsh-dsm-modelCard",
+                    onDragOver: (event) => event.preventDefault(),
+                    onDrop: (event) => {
+                        event.preventDefault();
+                        const from = dragModelIndex.current;
+                        dragModelIndex.current = undefined;
+                        if (from === undefined || from === index) return;
+                        setDraft((prev) => (prev === undefined ? prev : {
+                            ...prev,
+                            customized: true,
+                            models: reorderList(prev.models, from, index)
+                        }));
+                    }
+                },
+                react.createElement("div", { className: "dsh-dsm-modelTop" },
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-vendorHandle",
+                        title: "拖动排序",
+                        "aria-label": `拖动 ${model.id || "模型"}`,
+                        draggable: true,
+                        onDragStart: (event) => {
+                            dragModelIndex.current = index;
+                            event.dataTransfer?.setData("text/plain", String(index));
+                            if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+                        },
+                        onDragEnd: () => { dragModelIndex.current = undefined; }
+                    }, "≡"),
+                    react.createElement("input", {
+                        className: "dsh-dsm-authInput",
+                        value: model.id,
+                        placeholder: "模型 ID（如 mistral-large-4）",
+                        "aria-label": "模型 ID",
+                        onChange: (event) => {
+                            const val = event.currentTarget.value;
+                            updateModel(index, (cur) => ({ ...cur, id: val }));
+                        }
+                    }),
+                    react.createElement("input", {
+                        className: "dsh-dsm-authInput",
+                        value: model.name,
+                        placeholder: "显示名称",
+                        "aria-label": "模型显示名称",
+                        onChange: (event) => {
+                            const val = event.currentTarget.value;
+                            updateModel(index, (cur) => ({ ...cur, name: val }));
+                        }
+                    }),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-iconBtn",
+                        "aria-label": expanded ? "收起模型详情" : "展开模型详情",
+                        onClick: () => toggleModelExpand(index)
+                    }, expanded ? "∧" : "∨"),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-iconBtn",
+                        "aria-label": "删除模型",
+                        onClick: () => removeModel(index)
+                    }, "🗑")),
+                expanded ? react.createElement(react.Fragment, null,
+                    react.createElement("div", { className: "dsh-dsm-grid2" },
+                        react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                            react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "上下文窗口"),
+                            react.createElement("input", {
+                                className: "dsh-dsm-authInput",
+                                type: "number",
+                                min: 1,
+                                step: 1,
+                                value: model.contextWindow,
+                                onChange: (event) => {
+                                    const val = event.currentTarget.value;
+                                    updateModel(index, (cur) => ({ ...cur, contextWindow: val === "" ? "" : Number(val) }));
+                                }
+                            })),
+                        react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                            react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "最大输出 token 数"),
+                            react.createElement("input", {
+                                className: "dsh-dsm-authInput",
+                                type: "number",
+                                min: 1,
+                                step: 1,
+                                placeholder: "默认",
+                                value: model.maxTokens,
+                                onChange: (event) => {
+                                    const val = event.currentTarget.value;
+                                    updateModel(index, (cur) => ({ ...cur, maxTokens: val === "" ? "" : Number(val) }));
+                                }
+                            }))),
+                    react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                        react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "输入类型"),
+                        react.createElement("div", { className: "dsh-dsm-checkRow" },
+                            react.createElement("label", { className: "dsh-dsm-checkItem" },
+                                react.createElement("input", { type: "checkbox", checked: true, readOnly: true, disabled: true }),
+                                react.createElement("span", null, "文本")),
+                            react.createElement("label", { className: "dsh-dsm-checkItem" },
+                                react.createElement("input", {
+                                    type: "checkbox",
+                                    checked: model.image === true,
+                                    onChange: (event) => {
+                                        const checked = event.currentTarget.checked;
+                                        updateModel(index, (cur) => ({ ...cur, image: checked }));
+                                    }
+                                }),
+                                react.createElement("span", null, "图片")))),
+                    react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                        react.createElement("div", { className: "dsh-dsm-switchRow" },
+                            react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "推理等级"),
+                            react.createElement(PillSwitch, {
+                                checked: model.reasoningEnabled === true,
+                                label: `${model.id || "模型"} 推理等级`,
+                                onChange: (nextVal) => updateModel(index, (cur) => ({
+                                    ...cur,
+                                    reasoningEnabled: nextVal,
+                                    efforts: nextVal && cur.efforts.length === 0
+                                        ? [{ id: "low", name: "low" }, { id: "high", name: "high" }]
+                                        : cur.efforts,
+                                    defaultEffort: cur.defaultEffort || "high"
+                                }))
+                            })),
+                        model.reasoningEnabled ? react.createElement(react.Fragment, null,
+                            react.createElement("div", { className: "dsh-dsm-effortHead" },
+                                react.createElement("span", null, "档位"),
+                                react.createElement("span", null, "API 参数值"),
+                                react.createElement("span", null, "默认"),
+                                react.createElement("span", null)),
+                            model.efforts.map((effort, eIdx) => react.createElement("div", {
+                                key: `effort:${eIdx}`,
+                                className: "dsh-dsm-effortRow"
+                            },
+                            react.createElement("select", {
+                                className: "dsh-dsm-authInput",
+                                value: EFFORT_PRESETS.includes(effort.name) ? effort.name : "__custom__",
+                                onChange: (event) => {
+                                    const chosen = event.currentTarget.value;
+                                    if (chosen === "__custom__") return;
+                                    updateModel(index, (cur) => ({
+                                        ...cur,
+                                        efforts: cur.efforts.map((row, idx) => (idx === eIdx
+                                            ? { id: row.id === row.name || row.id === "" ? chosen : row.id, name: chosen }
+                                            : row))
+                                    }));
+                                }
+                            },
+                            EFFORT_PRESETS.map((preset) => react.createElement("option", { key: preset, value: preset }, preset)),
+                            !EFFORT_PRESETS.includes(effort.name)
+                                ? react.createElement("option", { value: "__custom__" }, effort.name || "custom")
+                                : null),
+                            react.createElement("input", {
+                                className: "dsh-dsm-authInput",
+                                value: effort.id,
+                                placeholder: "如 high / max",
+                                onChange: (event) => {
+                                    const val = event.currentTarget.value;
+                                    updateModel(index, (cur) => ({
+                                        ...cur,
+                                        efforts: cur.efforts.map((row, idx) => (idx === eIdx ? { ...row, id: val } : row)),
+                                        defaultEffort: cur.defaultEffort === effort.id ? val : cur.defaultEffort
+                                    }));
+                                }
+                            }),
+                            react.createElement("input", {
+                                type: "radio",
+                                name: `default-effort-${index}`,
+                                checked: (model.defaultEffort || model.efforts[0]?.id) === effort.id,
+                                "aria-label": `默认档位 ${effort.id}`,
+                                onChange: () => updateModel(index, (cur) => ({ ...cur, defaultEffort: effort.id }))
+                            }),
+                            react.createElement("button", {
+                                type: "button",
+                                className: "dsh-dsm-iconBtn",
+                                "aria-label": "删除档位",
+                                onClick: () => updateModel(index, (cur) => {
+                                    const nextEfforts = cur.efforts.filter((_, idx) => idx !== eIdx);
+                                    return {
+                                        ...cur,
+                                        efforts: nextEfforts,
+                                        defaultEffort: nextEfforts.some((item) => item.id === cur.defaultEffort)
+                                            ? cur.defaultEffort
+                                            : (nextEfforts[0]?.id ?? "")
+                                    };
+                                })
+                            }, "🗑"))),
+                            react.createElement("div", null,
+                                react.createElement("button", {
+                                    type: "button",
+                                    className: "dsh-dsm-authButton",
+                                    onClick: () => updateModel(index, (cur) => ({
+                                        ...cur,
+                                        efforts: [...cur.efforts, { id: "medium", name: "medium" }]
+                                    }))
+                                }, "+ 添加档位"))) : null)) : null);
+            };
+
+            const renderProviderBody = (providerEntry) => {
+                if (draft === undefined || draft.provider !== providerEntry.provider) return null;
+                return react.createElement("div", { className: "dsh-dsm-routeBody" },
+                    !providerEntry.configured ? react.createElement("p", { className: "dsh-dsm-authHint" },
+                        `当前尚未配置「${providerEntry.vendorName}」凭据；编辑的模型目录会预先保存，前往“订阅认证”完成登录后即可激活对话。`) : null,
+                    react.createElement("div", { className: "dsh-dsm-switchRow" },
+                        react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "启用此提供方路由"),
+                        react.createElement(PillSwitch, {
+                            checked: draft.enabled,
+                            label: `启用 ${providerEntry.displayName}`,
+                            onChange: (nextVal) => updateDraft({ enabled: nextVal })
+                        })),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-collapseToggle",
+                        "aria-expanded": customOpen,
+                        onClick: () => setCustomOpen((open) => !open)
+                    }, `${customOpen ? "∨" : ">"} 自定义设置`),
+                    customOpen ? react.createElement("div", { className: "dsh-dsm-customPanel" },
+                        react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                            react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "显示名称"),
+                            react.createElement("input", {
+                                className: "dsh-dsm-authInput",
+                                value: draft.displayName,
+                                placeholder: providerEntry.defaultDisplayName,
+                                onChange: (event) => updateDraft({ displayName: event.currentTarget.value })
+                            })),
+                        react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                            react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "API 地址"),
+                            react.createElement("input", {
+                                className: "dsh-dsm-authInput",
+                                value: draft.baseURL,
+                                placeholder: providerEntry.defaultBaseURL,
+                                onChange: (event) => updateDraft({ baseURL: event.currentTarget.value })
+                            }),
+                            react.createElement("label", { className: "dsh-dsm-checkItem" },
+                                react.createElement("input", {
+                                    type: "checkbox",
+                                    checked: draft.allowCustomBaseURL === true,
+                                    onChange: (event) => updateDraft({ allowCustomBaseURL: event.currentTarget.checked })
+                                }),
+                                react.createElement("span", { className: "dsh-dsm-authHint" },
+                                    `允许非官方域名（默认 ${providerEntry.origin}）`))),
+                        react.createElement("div", { className: "dsh-dsm-grid2" },
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "API 协议"),
+                                react.createElement("select", {
+                                    className: "dsh-dsm-authInput",
+                                    value: draft.protocol,
+                                    onChange: (event) => updateDraft({ protocol: event.currentTarget.value })
+                                }, providerEntry.supportedProtocols.map((proto) => react.createElement("option", {
+                                    key: proto,
+                                    value: proto
+                                }, PROTOCOL_LABELS[proto] ?? proto)))),
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "流空闲超时 (ms)"),
+                                react.createElement("input", {
+                                    className: "dsh-dsm-authInput",
+                                    type: "number",
+                                    min: 1000,
+                                    step: 1000,
+                                    value: draft.streamIdleTimeoutMs,
+                                    onChange: (event) => updateDraft({ streamIdleTimeoutMs: event.currentTarget.value })
+                                }))),
+                        draft.mistral ? react.createElement("div", { className: "dsh-dsm-grid2" },
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "Vibe 额度池分流"),
+                                react.createElement(PillSwitch, {
+                                    checked: draft.mistral.injectCallSource === true,
+                                    label: "启用 Vibe 额度池分流",
+                                    onChange: (val) => updateDraft({ mistral: { ...draft.mistral, injectCallSource: val } })
+                                })),
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "额度探测失败策略"),
+                                react.createElement("select", {
+                                    className: "dsh-dsm-authInput",
+                                    value: draft.mistral.onUnknownEntitlement,
+                                    onChange: (event) => updateDraft({
+                                        mistral: { ...draft.mistral, onUnknownEntitlement: event.currentTarget.value }
+                                    })
+                                },
+                                react.createElement("option", { value: "passthrough" }, "安全透传（仅已验证账号走 Vibe 池）"),
+                                react.createElement("option", { value: "inject" }, "始终附带 vibe_code 标记")))) : null,
+                        draft.protocol === "chat-completions" ? react.createElement("div", { className: "dsh-dsm-grid2" },
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "回放推理过程"),
+                                react.createElement(PillSwitch, {
+                                    checked: draft.replayReasoning === true,
+                                    label: "回放推理过程",
+                                    onChange: (val) => updateDraft({ replayReasoning: val })
+                                })),
+                            react.createElement("div", { className: "dsh-dsm-fieldGroup" },
+                                react.createElement("label", { className: "dsh-dsm-fieldLabel" }, "助手历史文本策略"),
+                                react.createElement("select", {
+                                    className: "dsh-dsm-authInput",
+                                    value: draft.assistantTextReplay,
+                                    onChange: (event) => updateDraft({ assistantTextReplay: event.currentTarget.value })
+                                }, Object.entries(REPLAY_POLICY_LABELS).map(([val, label]) =>
+                                    react.createElement("option", { key: val, value: val }, label))))) : null) : null,
+                    react.createElement("div", { className: "dsh-dsm-catalogHead" },
+                        react.createElement("div", null,
+                            react.createElement("div", { className: "dsh-dsm-fieldLabel" }, "模型目录"),
+                            react.createElement("p", { className: "dsh-dsm-authHint" },
+                                draft.customized ? "已自定义模型目录" : "使用默认模型目录")),
+                        react.createElement("div", { className: "dsh-dsm-catalogActions" },
+                            react.createElement("button", {
+                                type: "button",
+                                className: "dsh-dsm-linkButton",
+                                disabled: busyAction !== undefined,
+                                onClick: () => handleReset(providerEntry)
+                            }, busyAction === "reset" ? "恢复中…" : "恢复默认模型"),
+                            react.createElement("button", {
+                                type: "button",
+                                className: "dsh-dsm-linkButton",
+                                disabled: busyAction !== undefined,
+                                onClick: () => handleDiscover(providerEntry)
+                            }, busyAction === "discover" ? "获取中…" : "获取可用模型"))),
+                    react.createElement("div", { className: "dsh-dsm-modelList" },
+                        draft.models.map((model, index) => renderModelCard(model, index))),
+                    react.createElement("div", null,
+                        react.createElement("button", {
+                            type: "button",
+                            className: "dsh-dsm-authButton",
+                            onClick: addModel
+                        }, "+ 添加模型")),
+                    notice !== undefined ? react.createElement("p", { className: "dsh-dsm-authHint" }, notice) : null,
+                    error !== undefined ? react.createElement("p", { className: "dsh-dsm-authError", role: "alert" }, error) : null,
+                    react.createElement("div", { className: "dsh-dsm-footerRow" },
+                        react.createElement("div", { className: "dsh-dsm-footerBtns" },
+                            react.createElement("button", {
+                                type: "button",
+                                className: "dsh-dsm-authButton",
+                                disabled: busyAction !== undefined,
+                                onClick: closeEditor
+                            }, "取消"),
+                            react.createElement("button", {
+                                type: "button",
+                                className: "dsh-dsm-authButton",
+                                "data-primary": "true",
+                                disabled: busyAction !== undefined,
+                                onClick: () => handleSave(providerEntry)
+                            }, busyAction === "save" ? "保存中…" : "保存"))));
+            };
+
+            const sortedProviders = react.useMemo(() => {
+                return [...providers].sort((left, right) => {
+                    const leftScore = left.configured ? 0 : 1;
+                    const rightScore = right.configured ? 0 : 1;
+                    return leftScore - rightScore;
+                });
+            }, [providers]);
+
+            return react.createElement("section", { className: "dsh-dsm-models", "data-dsh-plugin": name },
+                react.createElement("div", { className: "dsh-dsm-modelsHead" },
+                    react.createElement("h2", null, "订阅模型"),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-authButton",
+                        disabled: loading,
+                        onClick: () => void loadProviders()
+                    }, loading ? "读取中…" : "刷新")),
+                react.createElement("p", { className: "dsh-dsm-authHint" },
+                    "在此直接增删或编辑由本插件挂载的直连订阅提供方（Claude / ChatGPT / Mistral Vibe / Protocom 等）及其模型目录、上下文窗口、图片输入与推理档位；修改后即时生效，无需手动编辑 cordis.patch.yml。"),
+                editingProvider === undefined && error !== undefined
+                    ? react.createElement("p", { className: "dsh-dsm-authError", role: "alert" }, error)
+                    : null,
+                sortedProviders.length === 0 && !loading
+                    ? react.createElement("div", { className: "dsh-dsm-authEmpty" }, "暂无已挂载的订阅提供方。")
+                    : sortedProviders.map((entry) => {
+                        const isOpen = editingProvider === entry.provider;
+                        const active = entry.configured && entry.enabled !== false;
+                        return react.createElement("div", { key: entry.provider, className: "dsh-dsm-routeCard" },
+                            react.createElement("div", { className: "dsh-dsm-routeHeader" },
+                                react.createElement("span", {
+                                    className: "dsh-dsm-vendorDot",
+                                    "data-state": active ? "connected" : "error",
+                                    "aria-hidden": true
+                                }),
+                                react.createElement("span", { className: "dsh-dsm-routeTitle" }, entry.displayName),
+                                react.createElement("span", { className: "dsh-dsm-routeId" }, entry.provider),
+                                entry.customized
+                                    ? react.createElement("span", { className: "dsh-dsm-routeTag" }, "自定义")
+                                    : null,
+                                !entry.configured
+                                    ? react.createElement("span", { className: "dsh-dsm-routeTag" }, "未认证")
+                                    : null,
+                                react.createElement("span", { className: "dsh-dsm-routeSpacer" }),
+                                react.createElement("button", {
+                                    type: "button",
+                                    className: "dsh-dsm-authButton",
+                                    "data-active": isOpen,
+                                    onClick: () => openEditor(entry)
+                                }, isOpen ? "收起" : "编辑")),
+                            isOpen ? renderProviderBody(entry) : null);
+                    }));
         }
         //#endregion
 
@@ -2690,7 +3511,7 @@ const STYLE_TAG_ID = "dsh-subscription-management/inline.css";
                 tag.dataset.pluginCss = STYLE_TAG_ID;
                 document.head.appendChild(tag);
             }
-            const css = [balanceCss, authCss].join("\n");
+            const css = [balanceCss, authCss, modelSettingsCss].join("\n");
             if (tag.textContent !== css) tag.textContent = css;
             return () => { if (tag.isConnected) tag.remove(); };
         }
@@ -2698,7 +3519,7 @@ const STYLE_TAG_ID = "dsh-subscription-management/inline.css";
 
         //#region client/apply.js
 const BALANCE_SLOT = "sidebar.footer.action";
-        const AUTH_SETTINGS_SLOT = "settings.section";
+        const SETTINGS_SECTION_SLOT = "settings.section";
 
         function mountSubscription(ctx) {
             const connection = typeof ctx.get === "function" ? ctx.get("connection") : undefined;
@@ -2706,9 +3527,10 @@ const BALANCE_SLOT = "sidebar.footer.action";
             ctx.inject(["slots", "connection"], (scope) => {
                 let disposeBalance;
                 let disposeAuth;
+                let disposeModels;
                 const timers = [];
                 const install = () => {
-                    if (disposeBalance !== undefined && disposeAuth !== undefined) return true;
+                    if (disposeBalance !== undefined && disposeAuth !== undefined && disposeModels !== undefined) return true;
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -2723,13 +3545,22 @@ const BALANCE_SLOT = "sidebar.footer.action";
                         }, BalanceCard));
                     }
                     if (disposeAuth === undefined) {
-                        disposeAuth = slots.inject(AUTH_SETTINGS_SLOT, () => slots.register({
-                            name: AUTH_SETTINGS_SLOT,
+                        disposeAuth = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                            name: SETTINGS_SECTION_SLOT,
                             id: "dsh-subscription-management-auth",
                             order: 17,
                             label: "订阅认证",
                             inject: () => ({ rpc })
                         }, SubscriptionAuthSettings));
+                    }
+                    if (disposeModels === undefined) {
+                        disposeModels = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                            name: SETTINGS_SECTION_SLOT,
+                            id: "dsh-subscription-management-models",
+                            order: 18,
+                            label: "订阅模型",
+                            inject: () => ({ rpc })
+                        }, SubscriptionModelSettings));
                     }
                     return true;
                 };
@@ -2740,6 +3571,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 }
                 return () => {
                     for (const timer of timers) clearTimeout(timer);
+                    try { disposeModels?.(); } catch { /* ignore */ }
                     try { disposeAuth?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };
@@ -2770,7 +3602,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
         exports.inject = inject;
         exports.apply = apply;
         exports.Config = Config;
-        if (typeof globalThis !== "undefined" && globalThis.__DSH_UAK_TEST__ === true) {
+        if (typeof globalThis !== "undefined" && globalThis.__DSH_DSM_TEST__ === true) {
             exports.__test = {
                 normalizeOptions,
                 selectQuotaWindows,
@@ -2780,7 +3612,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 monthQuotaInfo,
                 classifyQuotaError,
                 createQuotaController,
-                unwrapKimiRpc,
+                unwrapSubscriptionRpc,
                 normalizeDeepSeekBalance,
                 readDeepSeekBalance,
                 createDeepSeekController,
@@ -2813,7 +3645,12 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 endedRunningSessions,
                 AUTO_REFRESH_INTERVAL_MS,
                 AUTO_REFRESH_TICK_MS,
-                shouldAutoRefresh
+                shouldAutoRefresh,
+                modelDraftFromProvider,
+                reorderList,
+                mergeDiscoveredModels,
+                validateModelDraft,
+                serializeModelDraft
             };
         }
         //#endregion

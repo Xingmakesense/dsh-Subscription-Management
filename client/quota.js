@@ -1,14 +1,13 @@
-        // Kimi subscription quota. Data comes directly from this plugin's Host
-        // route, which owns the Kimi usage request. No sibling plugin RPC is used.
-        // Both the RPC route and the browser auth event belong exclusively to
-        // dsh-subscription-management; no sibling plugin namespace is reused.
+        // Multi-vendor subscription quota state machine. Both the Host RPC route
+        // (/dsh-subscription-management) and browser auth event belong exclusively
+        // to dsh-subscription-management; no sibling plugin namespace is reused.
         const ACCOUNT_CHANNEL = "/dsh-subscription-management";
-        const KIMI_AUTH_EVENT = "dsh-subscription-management:auth";
+        const SUBSCRIPTION_AUTH_EVENT = "dsh-subscription-management:auth";
         const QUOTA_WINDOW_SECONDS = Object.freeze({ minute: 60, hour: 3600, day: 86400, week: 604800, month: 2678400 });
         const QUOTA_UNKNOWN = "未提供";
 
-        function unwrapKimiRpc(response) {
-            if (response?.ok === false) throw new Error(response?.error?.message ?? "Kimi RPC failed");
+        function unwrapSubscriptionRpc(response) {
+            if (response?.ok === false) throw new Error(response?.error?.message ?? "Subscription RPC failed");
             if (response?.ok === true) return response.value;
             // Some Remote adapters already unwrap the value for their callers.
             return response;
@@ -173,7 +172,7 @@
         function classifyQuotaError(error) {
             const message = String(error?.message ?? error ?? "");
             if (/not connected|sign[- ]in|log ?in|unauthenticated|unauthorized|已过期|重新认证|重新运行|401|403/iu.test(message)) return "unauthenticated";
-            if (/unavailable|connection|channel|unknown Kimi|RPC/iu.test(message)) return "unavailable";
+            if (/unavailable|connection|channel|unknown subscription|RPC/iu.test(message)) return "unavailable";
             return "error";
         }
 
@@ -245,7 +244,7 @@
                     });
                 }
                 try {
-                    const result = unwrapKimiRpc(await rpc.call(ACCOUNT_CHANNEL, "usage", {
+                    const result = unwrapSubscriptionRpc(await rpc.call(ACCOUNT_CHANNEL, "usage", {
                         force: force === true,
                         ...(requestedVendor === undefined ? {} : { vendor: requestedVendor })
                     }));

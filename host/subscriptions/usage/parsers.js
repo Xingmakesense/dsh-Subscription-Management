@@ -727,9 +727,8 @@ function mistralBudgetRow(detail, name) {
     if (!isObject(detail)) return null;
     const limit = nonNegative(detail.initial_budget);
     if (limit === undefined) return null;
-    const usedPercent = detail.usage_percentage === undefined
-        ? undefined
-        : clamp(number(detail.usage_percentage) ?? 0, 0, 100);
+    const rawPercent = number(detail.usage_percentage);
+    const usedPercent = rawPercent === undefined ? undefined : clamp(rawPercent, 0, 100);
     return amountRow(name, { duration: 1, unit: "month" }, {
         used: usedPercent === undefined ? undefined : limit * usedPercent / 100,
         limit,

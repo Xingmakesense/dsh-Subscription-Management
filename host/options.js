@@ -13,13 +13,35 @@ export function normalizeOptions(config) {
     return { value: { ...config, enabled } };
 }
 
+const reasoningEffortSchema = z.object({
+    id: z.string().required(),
+    name: z.string()
+});
+
+const reasoningConfigSchema = z.object({
+    enabled: z.boolean().default(true),
+    efforts: z.array(reasoningEffortSchema).default([]),
+    defaultEffort: z.string()
+});
+
+const customModelSchema = z.object({
+    id: z.string().required(),
+    name: z.string(),
+    contextWindow: z.number().step(1).min(1),
+    maxTokens: z.number().step(1).min(1),
+    inputModalities: z.array(z.union(["text", "image"])),
+    reasoning: reasoningConfigSchema
+});
+
 const group = z.object({
     enabled: z.boolean().default(false),
+    displayName: z.string(),
     protocol: z.union(["chat-completions", "responses", "messages"]),
     contextLengths: z.array(z.number().step(1).min(1)),
     showBalance: z.boolean().default(true),
     replayReasoning: z.boolean().default(false),
-    assistantTextReplay: z.union(["keep", "drop", "user"]).default("keep")
+    assistantTextReplay: z.union(["keep", "drop", "user"]).default("keep"),
+    models: z.array(customModelSchema)
 });
 
 function providerSection(family) {
@@ -31,7 +53,11 @@ function providerSection(family) {
         hiddenModels: z.array(z.string()).default([]),
         recommendedModels: z.array(z.string()).default([...family.recommended]),
         modelContexts: z.dict(z.array(z.number().step(1).min(1))).default({}),
-        visionModels: z.dict(z.boolean()).default({})
+        visionModels: z.dict(z.boolean()).default({}),
+        ...(family.ns === "mistral-subscription" ? {
+            injectCallSource: z.boolean().default(true),
+            onUnknownEntitlement: z.union(["passthrough", "inject"]).default("passthrough")
+        } : {})
     }).volatile();
 }
 

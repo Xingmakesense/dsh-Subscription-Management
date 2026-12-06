@@ -35,6 +35,7 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "client/deepseek-balance.js",
     "client/balance-card.js",
     "client/quota-settings.js",
+    "client/model-settings.js",
     "client/styles.js",
     "client/apply.js",
     "host.js",
@@ -53,6 +54,8 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "host/subscriptions/usage/parsers.js",
     "host/subscriptions/usage/fetchers.js",
     "host/provider-runtime/index.js",
+    "host/provider-runtime/custom-models.js",
+    "host/provider-runtime/model-settings.js",
     "host/provider-runtime/subscription-transport.js",
     "host/provider-runtime/subscription-oauth.js",
     "host/provider-runtime/mistral-gating.js",
@@ -87,9 +90,18 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     assert.equal(client.includes('"sidebar.footer.action"'), true, "subscription card slot missing");
     assert.equal(client.includes('"/dsh-subscription-management"'), true, "independent RPC channel missing");
     assert.equal(client.includes('"dsh-subscription-management:auth"'), true, "independent browser auth event missing");
+    assert.equal(client.includes("dsh-subscription-management-models"), true, "subscription model settings section missing");
+    assert.equal(client.includes("SubscriptionModelSettings"), true, "subscription model settings component missing");
+    assert.equal(client.includes(".dsh-dsm-"), true, "clean dsh-dsm CSS prefix missing");
+    assert.equal(client.includes("dsh-uak-"), false, "legacy uak CSS prefix must stay removed");
+    assert.equal(client.includes("__DSH_UAK_TEST__"), false, "legacy uak test hook must stay removed");
+    assert.equal(client.includes("unwrapKimiRpc"), false, "legacy RPC helper name must stay removed");
     assert.equal(hostAccounts.includes('"/dsh-subscription-management"'), true, "Host must own the independent RPC channel");
-    assert.equal(client.includes('"/utility-appearance-kit"'), false, "must not share Utility-Appearance-Kit's RPC channel");
-    assert.equal(hostAccounts.includes('"/utility-appearance-kit"'), false, "Host must not claim another plugin's RPC channel");
+    assert.equal(hostAccounts.includes('"models/save"'), true, "Host must expose models/save RPC");
+    assert.equal(hostCredentials.includes("UTILITY_APPEARANCE_KIT"), false, "legacy credential prefix must stay removed");
+    assert.equal(hostCredentials.includes("parseKimiCredential"), false, "legacy credential parser name must stay removed");
+    assert.equal(client.includes('"/utility-appearance-kit"'), false, "must not share another plugin RPC channel");
+    assert.equal(hostAccounts.includes('"/utility-appearance-kit"'), false, "Host must not claim another plugin RPC channel");
     assert.equal(client.includes("data-dsm-continue-notice"), false, "third-party notice repair must stay out of this plugin");
     assert.equal(client.includes("THEME_VARS"), false, "the rolled-back theme patch must stay removed");
     assert.equal(client.includes('"settings.section"'), true, "subscription settings entry missing");

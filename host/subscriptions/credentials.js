@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { optionalSubscriptionVendor, requireSubscriptionVendor, subscriptionVendor, vendorSupports } from "./catalog.js";
 import { jwtExpiry } from "./usage/common.js";
 
-export const KIMI_CREDENTIAL_NAME = "UTILITY_APPEARANCE_KIT_KIMI_CREDENTIAL";
+export const SUBSCRIPTION_CREDENTIAL_PREFIX = "DSH_SUBSCRIPTION_CREDENTIAL";
 
 let credentialModule;
 async function credentialRefFor(name) {
@@ -28,7 +28,7 @@ export class SubscriptionCredentialError extends Error {
 export function vendorCredentialName(vendor) {
     const id = typeof vendor === "string" ? vendor : vendor?.id;
     requireSubscriptionVendor(id);
-    return id === "kimi" ? KIMI_CREDENTIAL_NAME : `${KIMI_CREDENTIAL_NAME}_${id.toUpperCase()}`;
+    return `${SUBSCRIPTION_CREDENTIAL_PREFIX}_${id.toUpperCase()}`;
 }
 
 function apiConfigCredentialName(vendor) {
@@ -659,7 +659,7 @@ export function credentialIsExpired(record, now = Date.now(), leewayMs = 60_000)
     return Number.isFinite(expires) && expires - leewayMs <= now;
 }
 
-export function parseKimiCredential(value) {
+export function parseSubscriptionCredential(value) {
     if (typeof value !== "string" || !value.trimStart().startsWith("{")) return undefined;
     const record = normalizeStoredRecord(subscriptionVendor("kimi"), value);
     if (record?.kind === "api-key") return { type: "api_key", key: record.secret };

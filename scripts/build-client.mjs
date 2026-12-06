@@ -11,6 +11,7 @@ const sources = [
     "deepseek-balance.js",
     "balance-card.js",
     "quota-settings.js",
+    "model-settings.js",
     "styles.js",
     "apply.js"
 ];

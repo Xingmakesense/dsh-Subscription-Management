@@ -22,13 +22,13 @@
             }
         }
 
-        function accountOverallState(kimiState, deepState) {
-            const kimiData = kimiState?.usage !== undefined && kimiState?.usage !== null;
+        function accountOverallState(quotaState, deepState) {
+            const quotaData = quotaState?.usage !== undefined && quotaState?.usage !== null;
             const deepData = deepState?.data !== undefined && deepState?.data !== null;
             const hasError = (state) => ["error", "unavailable", "unauthenticated"].includes(state?.status);
-            if (kimiData && deepData && !hasError(kimiState) && !hasError(deepState)) return "ready";
-            if (kimiData || deepData) return "partial";
-            if (["loading", "refreshing"].includes(kimiState?.status)
+            if (quotaData && deepData && !hasError(quotaState) && !hasError(deepState)) return "ready";
+            if (quotaData || deepData) return "partial";
+            if (["loading", "refreshing"].includes(quotaState?.status)
                 || ["loading", "refreshing"].includes(deepState?.status)) return "loading";
             return "error";
         }
@@ -80,8 +80,8 @@
          * A loaded usage wins; a configured vendor without a loaded usage still
          * appears so the card never hides a subscription that is set up.
          */
-        function activeVendors(kimiState, configured) {
-            const cache = kimiState?.usageByVendor ?? {};
+        function activeVendors(quotaState, configured) {
+            const cache = quotaState?.usageByVendor ?? {};
             const loaded = Object.keys(cache);
             const list = typeof configured === "object" && configured !== null
                 ? SUBSCRIPTION_VENDORS.filter((vendor) => configured[vendor.id] === true)
@@ -93,10 +93,10 @@
         }
 
         /** Vendor list + per-vendor usage rows + the vendors still without data. */
-        function vendorEntries(kimiState, configured) {
-            const cache = kimiState?.usageByVendor ?? {};
-            const ids = activeVendors(kimiState, configured);
-            const current = kimiState?.vendor;
+        function vendorEntries(quotaState, configured) {
+            const cache = quotaState?.usageByVendor ?? {};
+            const ids = activeVendors(quotaState, configured);
+            const current = quotaState?.vendor;
             // The vendor being read comes first so its spinner/preview is visible.
             if (typeof current === "string" && ids.includes(current)) {
                 ids.splice(ids.indexOf(current), 1);
@@ -111,12 +111,12 @@
         }
 
         /** Pure card projection, also used by regression tests. */
-        function balanceCardView(kimiState, deepState, modelLabel, configured) {
-            const slots = quotaSlots(kimiState?.usage);
+        function balanceCardView(quotaState, deepState, modelLabel, configured) {
+            const slots = quotaSlots(quotaState?.usage);
             const data = deepState?.data;
             const deepCurrency = data?.currency ?? DEEPSEEK_FALLBACK_CURRENCY;
-            const vendor = VENDOR_BY_ID.get(kimiState?.vendor);
-            const vendorName = subscriptionVendorName(kimiState?.vendor);
+            const vendor = VENDOR_BY_ID.get(quotaState?.vendor);
+            const vendorName = subscriptionVendorName(quotaState?.vendor);
             const balanceText = formatCurrencyAmount(data?.totalBalance, deepCurrency) ?? "—";
             const todayText = formatCurrencyAmount(
                 data?.todayUsage,
@@ -140,7 +140,9 @@
             const renderedViews = [...views].sort((a, b) => b.depth - a.depth);
             const lines = [];
             if (views.length === 0) {
-                lines.push(`${vendorName}：额度未提供`);
+                lines.push(typeof quotaState?.error === "string" && quotaState.error.length > 0
+                    ? `${vendorName}：${quotaState.error}`
+                    : `${vendorName}：额度未提供`);
             }
             for (const view of views) {
                 const reset = view.resetAt ? `，重置 ${formatResetAt(view.resetAt)}` : "";
@@ -153,9 +155,9 @@
                     lines.push(`${vendorName} ${view.label}：剩余 ${Math.round(view.percent)}%${reset}`);
                 }
             }
-            const entries = vendorEntries(kimiState, configured);
+            const entries = vendorEntries(quotaState, configured);
             for (const entry of entries) {
-                if (entry.id === kimiState?.vendor) continue;
+                if (entry.id === quotaState?.vendor) continue;
                 const rows = quotaSlots(entry.usage);
                 if (rows.length === 0) {
                     lines.push(`${entry.name}：${entry.pending ? "读取中" : "额度未提供"}`);
@@ -176,7 +178,7 @@
                     return `${opening}：剩余等价额度 ${quotaRowText(slot.row)}${detail}`;
                 }));
             }
-            const month = monthQuotaInfo(kimiState?.usage);
+            const month = monthQuotaInfo(quotaState?.usage);
             if (month.source === "booster" && !views.some((view) => view.id === "month")) {
                 lines.push(`${vendorName} Booster 月度限额（不是订阅固定月额度）：剩余 ${Math.round(month.percent)}%`);
             }
@@ -192,8 +194,8 @@
                     lines.push(`DeepSeek 赠金：${formatCurrencyAmount(data.bonusBalance, deepCurrency) ?? "—"}`);
                 }
             }
-            if (kimiState?.error !== undefined && kimiState?.usage !== undefined) {
-                lines.push(`${vendorName} 刷新提示：${kimiState.error}`);
+            if (quotaState?.error !== undefined && quotaState?.usage !== undefined) {
+                lines.push(`${vendorName} 刷新提示：${quotaState.error}`);
             }
             if (deepState?.error !== undefined && data !== undefined) {
                 lines.push(`DeepSeek 刷新提示：${deepState.error}`);
@@ -202,22 +204,22 @@
                 entries,
                 vendorName,
                 modelName: typeof modelLabel === "string" && modelLabel.length > 0 ? modelLabel : "当前模型",
-                planName: kimiState?.usage?.plan ?? vendor?.plan ?? "订阅",
+                planName: quotaState?.usage?.plan ?? vendor?.plan ?? "订阅",
                 slots: views,
                 renderedSlots: renderedViews,
                 balanceText,
                 todayText,
                 balanceTone: Number.isFinite(data?.totalBalance) && data.totalBalance <= 5 ? "low" : "default",
-                planTone: kimiState?.status === "ready" || (kimiState?.status === "refreshing" && kimiState?.usage != null)
+                planTone: quotaState?.status === "ready" || (quotaState?.status === "refreshing" && quotaState?.usage != null)
                     ? "connected"
                     : "error",
-                accountState: accountOverallState(kimiState, deepState),
+                accountState: accountOverallState(quotaState, deepState),
                 title: lines.join("\n")
             };
         }
 
         const balanceCss = `
-.dsh-uak-balanceCard {
+.dsh-dsm-balanceCard {
     box-sizing: border-box;
     display: flex;
     flex: 1 1 auto;
@@ -234,13 +236,13 @@
     font-size: 11px;
     line-height: 15px;
 }
-.dsh-uak-balanceContext {
+.dsh-dsm-balanceContext {
     display: flex;
     min-width: 0;
     align-items: baseline;
     gap: 6px;
 }
-.dsh-uak-balanceModel {
+.dsh-dsm-balanceModel {
     min-width: 0;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -249,7 +251,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balancePlan {
+.dsh-dsm-balancePlan {
     flex: none;
     max-width: 50%;
     margin-left: auto;
@@ -260,30 +262,30 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balancePlan[data-tone=connected] { color: #2fa24c; }
-.dsh-uak-balancePlan[data-tone=error] { color: #e0433f; }
-.dsh-uak-balanceRings {
+.dsh-dsm-balancePlan[data-tone=connected] { color: #2fa24c; }
+.dsh-dsm-balancePlan[data-tone=error] { color: #e0433f; }
+.dsh-dsm-balanceRings {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
     min-width: 0;
 }
-.dsh-uak-quotaRow {
+.dsh-dsm-quotaRow {
     display: flex;
     min-width: 0;
     flex: 1 0 100%;
     flex-direction: column;
     gap: 3px;
 }
-.dsh-uak-quotaHead {
+.dsh-dsm-quotaHead {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;
     min-width: 0;
 }
-.dsh-uak-quotaName {
+.dsh-dsm-quotaName {
     overflow: hidden;
     color: var(--dsw-alias-label-secondary);
     font-size: 12px;
@@ -291,7 +293,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-quotaBar {
+.dsh-dsm-quotaBar {
     display: block;
     width: 100%;
     height: 5px;
@@ -299,16 +301,16 @@
     border-radius: 3px;
     background: var(--dsw-alias-border-l2);
 }
-.dsh-uak-quotaFill {
+.dsh-dsm-quotaFill {
     display: block;
     height: 100%;
     border-radius: 3px;
     background: var(--dsw-alias-label-secondary);
     transition: width .2s ease;
 }
-.dsh-uak-quotaFill[data-tone=ok] { background: #2fa24c; }
-.dsh-uak-quotaFill[data-tone=low] { background: #e0433f; }
-.dsh-uak-ringItem {
+.dsh-dsm-quotaFill[data-tone=ok] { background: #2fa24c; }
+.dsh-dsm-quotaFill[data-tone=low] { background: #e0433f; }
+.dsh-dsm-ringItem {
     display: flex;
     min-width: 0;
     flex: 1 1 0;
@@ -316,7 +318,7 @@
     justify-content: space-between;
     gap: 4px;
 }
-.dsh-uak-ringValue {
+.dsh-dsm-ringValue {
     color: var(--dsw-alias-label-primary);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
@@ -324,9 +326,9 @@
     line-height: 16px;
     text-align: right;
 }
-.dsh-uak-ringValue[data-tone=ok] { color: #2fa24c; }
-.dsh-uak-ringValue[data-tone=low] { color: #e0433f; }
-.dsh-uak-ringLabel {
+.dsh-dsm-ringValue[data-tone=ok] { color: #2fa24c; }
+.dsh-dsm-ringValue[data-tone=low] { color: #e0433f; }
+.dsh-dsm-ringLabel {
     max-width: 100%;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -335,25 +337,25 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-balanceStats {
+.dsh-dsm-balanceStats {
     display: grid;
     min-width: 0;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 8px;
 }
-.dsh-uak-stat {
+.dsh-dsm-stat {
     display: flex;
     min-width: 0;
     align-items: baseline;
     justify-content: space-between;
     gap: 4px;
 }
-.dsh-uak-statLabel {
+.dsh-dsm-statLabel {
     color: var(--dsw-alias-label-primary);
     font-size: 10px;
     line-height: 14px;
 }
-.dsh-uak-statValue {
+.dsh-dsm-statValue {
     max-width: 100%;
     overflow: hidden;
     color: var(--dsw-alias-label-primary);
@@ -363,8 +365,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.dsh-uak-statValue[data-tone=low] { color: #e0433f; }
-.dsh-uak-balanceNarrow {
+.dsh-dsm-statValue[data-tone=low] { color: #e0433f; }
+.dsh-dsm-balanceNarrow {
     width: auto;
     flex: 0 1 auto;
     align-self: center;
@@ -374,25 +376,25 @@
     background: transparent;
     cursor: pointer;
 }
-.dsh-uak-balanceNarrow .dsh-uak-balanceRings {
+.dsh-dsm-balanceNarrow .dsh-dsm-balanceRings {
     flex-direction: column;
     align-items: center;
     gap: 1px;
 }
-.dsh-uak-balanceNarrow .dsh-uak-quotaRow {
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaRow {
     flex: 0 0 auto;
 }
-.dsh-uak-balanceNarrow .dsh-uak-ringItem {
+.dsh-dsm-balanceNarrow .dsh-dsm-ringItem {
     flex-direction: row;
     gap: 3px;
 }
-.dsh-uak-balanceNarrow .dsh-uak-ringLabel,
-.dsh-uak-balanceNarrow .dsh-uak-quotaName,
-.dsh-uak-balanceNarrow .dsh-uak-quotaBar,
-.dsh-uak-balanceNarrow .dsh-uak-balanceStats {
+.dsh-dsm-balanceNarrow .dsh-dsm-ringLabel,
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaName,
+.dsh-dsm-balanceNarrow .dsh-dsm-quotaBar,
+.dsh-dsm-balanceNarrow .dsh-dsm-balanceStats {
     display: none;
 }
-.dsh-uak-balanceNarrow:focus-visible {
+.dsh-dsm-balanceNarrow:focus-visible {
     outline: 2px solid var(--dsw-alias-state-business-primary);
     outline-offset: 1px;
 }
@@ -427,24 +429,24 @@
             const tone = quotaTone(view.percent);
             const barWidth = Number.isFinite(view.percent) ? Math.max(0, Math.min(100, view.percent)) : 0;
             const percent = react.createElement("span", {
-                className: "dsh-uak-ringValue",
+                className: "dsh-dsm-ringValue",
                 "data-tone": tone
             }, view.text);
-            const bar = react.createElement("span", { className: "dsh-uak-quotaBar", "aria-hidden": true },
+            const bar = react.createElement("span", { className: "dsh-dsm-quotaBar", "aria-hidden": true },
                 react.createElement("span", {
-                    className: "dsh-uak-quotaFill",
+                    className: "dsh-dsm-quotaFill",
                     "data-tone": tone,
                     style: { width: `${barWidth}%` }
                 }));
             if (view.bar) {
-                return react.createElement("div", { className: "dsh-uak-quotaRow", key: view.id },
-                    react.createElement("div", { className: "dsh-uak-quotaHead" },
-                        react.createElement("span", { className: "dsh-uak-quotaName" }, view.label),
+                return react.createElement("div", { className: "dsh-dsm-quotaRow", key: view.id },
+                    react.createElement("div", { className: "dsh-dsm-quotaHead" },
+                        react.createElement("span", { className: "dsh-dsm-quotaName" }, view.label),
                         percent),
                     bar);
             }
-            return react.createElement("div", { className: "dsh-uak-ringItem", key: view.id },
-                react.createElement("span", { className: "dsh-uak-ringLabel" }, view.label),
+            return react.createElement("div", { className: "dsh-dsm-ringItem", key: view.id },
+                react.createElement("span", { className: "dsh-dsm-ringLabel" }, view.label),
                 percent);
         }
 
@@ -498,14 +500,14 @@
         }
 
         function BalanceCard({ rpc, wide, useSessions, modelDirectories }) {
-            const [kimiState, refreshKimi] = useQuotaController(rpc, { autoStart: false });
+            const [quotaState, refreshQuota] = useQuotaController(rpc, { autoStart: false });
             const [deepState, refreshDeep] = useDeepSeekController(rpc);
             const [configuredVendors, setConfiguredVendors] = react.useState(EMPTY_CONFIGURED_LIST);
             const narrow = wide === false;
             const preferredVendor = react.useRef(undefined);
             const initialRequested = react.useRef(false);
             const subscriberVendor = react.useMemo(() => readActiveVendor(), []);
-            const busy = ["loading", "refreshing"].includes(kimiState.status)
+            const busy = ["loading", "refreshing"].includes(quotaState.status)
                 || ["loading", "refreshing"].includes(deepState.status);
             const lastRefreshAt = react.useRef(Date.now());
             const busyRef = react.useRef(busy);
@@ -516,12 +518,12 @@
                 lastRefreshAt.current = Date.now();
                 // The selected vendor is the only primary read; the rest only
                 // refresh their cached entries so the card cannot jump around.
-                refreshKimi(true, preferredVendor.current);
+                refreshQuota(true, preferredVendor.current);
                 for (const vendor of configuredRef.current) {
-                    if (vendor !== preferredVendor.current) refreshKimi(true, vendor, { primary: false });
+                    if (vendor !== preferredVendor.current) refreshQuota(true, vendor, { primary: false });
                 }
                 refreshDeep(true);
-            }, [refreshKimi, refreshDeep]);
+            }, [refreshQuota, refreshDeep]);
             const sessionsHook = typeof useSessions === "function" ? useSessions : useNoSessions;
             const runningIds = sessionsHook(runningSessionIds);
             const activeSessionId = sessionsHook(activeSessionIdOf);
@@ -551,7 +553,7 @@
             const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
-                    .then(unwrapKimiRpc)
+                    .then(unwrapSubscriptionRpc)
                     .then((status) => {
                         const vendors = status?.vendors;
                         if (vendors === null || typeof vendors !== "object") return;
@@ -561,17 +563,17 @@
                         setConfiguredVendors(activeList);
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
-                                refreshKimi(force, vendor, { primary: false });
+                                refreshQuota(force, vendor, { primary: false });
                             }
                         }
                     })
                     .catch(() => {});
-            }, [rpc, refreshKimi]);
+            }, [rpc, refreshQuota]);
 
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
-            const view = balanceCardView(kimiState, deepState, modelLabel, Object.fromEntries(
-                [...new Set([...configuredVendors, ...Object.keys(kimiState?.usageByVendor ?? {}), ...(kimiState?.vendor ? [kimiState.vendor] : [])])]
+            const view = balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
+                [...new Set([...configuredVendors, ...Object.keys(quotaState?.usageByVendor ?? {}), ...(quotaState?.vendor ? [quotaState.vendor] : [])])]
                     .filter((vendor) => typeof vendor === "string" && vendor.length > 0)
                     .map((vendor) => [vendor, true])
             ));
@@ -590,13 +592,13 @@
                     lastRefreshAt.current = Date.now();
                     const active = modelVendorRef.current ?? readActiveVendor() ?? preferredVendor.current;
                     preferredVendor.current = active;
-                    refreshKimi(true, active);
+                    refreshQuota(true, active);
                     refreshDeep(true);
                     syncConfiguredVendors(true);
                 };
-                window.addEventListener(KIMI_AUTH_EVENT, onAuth);
-                return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [syncConfiguredVendors, refreshKimi, refreshDeep]);
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+                return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+            }, [syncConfiguredVendors, refreshQuota, refreshDeep]);
             react.useEffect(() => {
                 initialRequested.current = false;
                 syncConfiguredVendors();
@@ -620,23 +622,23 @@
             react.useEffect(() => {
                 if (modelVendor !== undefined) {
                     initialRequested.current = true;
-                    if (modelVendor === preferredVendor.current && modelVendor === kimiState.vendor) return;
+                    if (modelVendor === preferredVendor.current && modelVendor === quotaState.vendor) return;
                     preferredVendor.current = modelVendor;
-                    refreshKimi(true, modelVendor);
+                    refreshQuota(true, modelVendor);
                     return;
                 }
                 if (initialRequested.current) return;
                 initialRequested.current = true;
                 const initial = preferredVendor.current ?? subscriberVendor;
                 preferredVendor.current = initial;
-                refreshKimi(false, initial);
-            }, [modelVendor, subscriberVendor, kimiState.vendor, refreshKimi, rpc]);
+                refreshQuota(false, initial);
+            }, [modelVendor, subscriberVendor, quotaState.vendor, refreshQuota, rpc]);
 
             if (narrow) {
                 return react.createElement(
                     "section",
                     {
-                        className: "dsh-uak-balanceCard dsh-uak-balanceNarrow",
+                        className: "dsh-dsm-balanceCard dsh-dsm-balanceNarrow",
                         role: "button",
                         tabIndex: 0,
                         "aria-label": `${view.title}。点击刷新`,
@@ -650,9 +652,9 @@
                             }
                         }
                     },
-                    react.createElement("div", { className: "dsh-uak-balanceRings" },
+                    react.createElement("div", { className: "dsh-dsm-balanceRings" },
                         view.slots.length === 0
-                            ? react.createElement("span", { className: "dsh-uak-ringValue", "data-tone": "unknown" }, "—")
+                            ? react.createElement("span", { className: "dsh-dsm-ringValue", "data-tone": "unknown" }, "—")
                             : view.renderedSlots.map(quotaSlotNode)),
                 );
             }
@@ -660,7 +662,7 @@
             return react.createElement(
                 "section",
                 {
-                    className: "dsh-uak-balanceCard",
+                    className: "dsh-dsm-balanceCard",
                     role: "button",
                     tabIndex: 0,
                     "aria-label": "今日消耗与剩余余额。点击刷新",
@@ -674,19 +676,19 @@
                         }
                     }
                 },
-                react.createElement("div", { className: "dsh-uak-balanceContext" },
-                    react.createElement("span", { className: "dsh-uak-balanceModel" }, view.modelName),
-                    react.createElement("span", { className: "dsh-uak-balancePlan", "data-tone": view.planTone }, view.planName)),
-                react.createElement("div", { className: "dsh-uak-balanceRings" },
+                react.createElement("div", { className: "dsh-dsm-balanceContext" },
+                    react.createElement("span", { className: "dsh-dsm-balanceModel" }, view.modelName),
+                    react.createElement("span", { className: "dsh-dsm-balancePlan", "data-tone": view.planTone }, view.planName)),
+                react.createElement("div", { className: "dsh-dsm-balanceRings" },
                     view.slots.length === 0
-                        ? react.createElement("span", { className: "dsh-uak-ringValue", "data-tone": "unknown" }, "—")
+                        ? react.createElement("span", { className: "dsh-dsm-ringValue", "data-tone": "unknown" }, "—")
                         : view.renderedSlots.map(quotaSlotNode)),
-                react.createElement("div", { className: "dsh-uak-balanceStats" },
-                    react.createElement("div", { className: "dsh-uak-stat" },
-                        react.createElement("span", { className: "dsh-uak-statLabel" }, "余额"),
-                        react.createElement("strong", { className: "dsh-uak-statValue", "data-tone": view.balanceTone }, view.balanceText)),
-                    react.createElement("div", { className: "dsh-uak-stat" },
-                        react.createElement("span", { className: "dsh-uak-statLabel" }, "今日"),
-                        react.createElement("strong", { className: "dsh-uak-statValue" }, view.todayText))),
+                react.createElement("div", { className: "dsh-dsm-balanceStats" },
+                    react.createElement("div", { className: "dsh-dsm-stat" },
+                        react.createElement("span", { className: "dsh-dsm-statLabel" }, "余额"),
+                        react.createElement("strong", { className: "dsh-dsm-statValue", "data-tone": view.balanceTone }, view.balanceText)),
+                    react.createElement("div", { className: "dsh-dsm-stat" },
+                        react.createElement("span", { className: "dsh-dsm-statLabel" }, "今日"),
+                        react.createElement("strong", { className: "dsh-dsm-statValue" }, view.todayText))),
             );
         }

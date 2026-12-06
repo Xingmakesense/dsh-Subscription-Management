@@ -47,7 +47,7 @@
                 throw new Error("DeepSeek account service is unavailable");
             }
             return normalizeDeepSeekBalance(
-                unwrapKimiRpc(await rpc.call(ACCOUNT_CHANNEL, "deepseek", { force: force === true }))
+                unwrapSubscriptionRpc(await rpc.call(ACCOUNT_CHANNEL, "deepseek", { force: force === true }))
             );
         }
 
