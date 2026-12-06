@@ -7,11 +7,12 @@ import { dirname, join } from "node:path";
 import { cachePath, log, recordStatus } from "./status.js";
 import { requestJson } from "./subscriptions/http.js";
 import { badRequest, createSubscriptionHandler, ok } from "./subscriptions/index.js";
-import { SUBSCRIPTION_VENDORS } from "./subscriptions/catalog.js";
+import { SUBSCRIPTION_VENDORS, optionalSubscriptionVendor } from "./subscriptions/catalog.js";
 import {
     SUBSCRIPTION_CREDENTIAL_PREFIX,
     credentialTest,
     parseSubscriptionCredential,
+    vendorAuthStatus,
     vendorCredentialName
 } from "./subscriptions/credentials.js";
 import { usageTest } from "./subscriptions/usage.js";
@@ -226,6 +227,35 @@ function safeModelSettingsError(error) {
     return message.slice(0, 300);
 }
 
+async function attachVerificationStatus(scope, entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return entries;
+    const statusByVendor = new Map();
+    const resolveStatus = async (vendorId) => {
+        if (statusByVendor.has(vendorId)) return statusByVendor.get(vendorId);
+        const vendor = optionalSubscriptionVendor(vendorId);
+        if (vendor === undefined || scope?.credentials === undefined) {
+            statusByVendor.set(vendorId, undefined);
+            return undefined;
+        }
+        try {
+            const status = await vendorAuthStatus(scope, vendor, { includeApiConfig: false });
+            statusByVendor.set(vendorId, status);
+            return status;
+        } catch {
+            statusByVendor.set(vendorId, undefined);
+            return undefined;
+        }
+    };
+    return Promise.all(entries.map(async (entry) => {
+        if (entry === null || typeof entry !== "object") return entry;
+        const status = await resolveStatus(entry.vendorId);
+        const verified = status?.method === "api-key-groups"
+            ? status.groups?.[entry.groupKey]?.verified === true
+            : status?.verified === true;
+        return { ...entry, verified };
+    }));
+}
+
 export function createHandler(ctx, scope, runtime) {
     const subscriptions = createSubscriptionHandler(scope, runtime);
     return async (endpoint, payload) => {
@@ -235,7 +265,8 @@ export function createHandler(ctx, scope, runtime) {
                 return badRequest("模型设置服务不可用");
             }
             try {
-                return ok({ providers: runtime.listModelSettings() });
+                const providers = await attachVerificationStatus(scope, runtime.listModelSettings());
+                return ok({ providers });
             } catch (error) {
                 return badRequest(safeModelSettingsError(error));
             }
@@ -255,7 +286,8 @@ export function createHandler(ctx, scope, runtime) {
                 return badRequest("模型保存服务不可用");
             }
             try {
-                return ok({ provider: await runtime.saveModelSettings(payload ?? {}) });
+                const [provider] = await attachVerificationStatus(scope, [await runtime.saveModelSettings(payload ?? {})]);
+                return ok({ provider });
             } catch (error) {
                 return badRequest(safeModelSettingsError(error));
             }
@@ -265,7 +297,8 @@ export function createHandler(ctx, scope, runtime) {
                 return badRequest("模型重置服务不可用");
             }
             try {
-                return ok({ provider: await runtime.resetModelSettings(payload ?? {}) });
+                const [provider] = await attachVerificationStatus(scope, [await runtime.resetModelSettings(payload ?? {})]);
+                return ok({ provider });
             } catch (error) {
                 return badRequest(safeModelSettingsError(error));
             }

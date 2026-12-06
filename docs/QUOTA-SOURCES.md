@@ -11,9 +11,11 @@
 | 作者服务 | 由第三方服务作者提供的额度接口（`host/provider-runtime/`） | `quotaSource: "vendor"` |
 | 无端点 | 没有已确认的只读额度接口 | `quotaSource: "none"` |
 
-## Google Antigravity
+## Google / Antigravity（已合并数据源）
 
-- 端点：`POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`，失败再试 `https://daily-cloudcode-pa.sandbox.googleapis.com`。禁止使用企业端点 `cloudcode-pa.googleapis.com`。
+- 合并了原 `gemini` 与 `antigravity` 两个冗余数据源（统一为 `google` 厂商条目；兼容读取旧版存储的 `antigravity` / `gemini` 凭据）。
+- Antigravity 端点：`POST https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`，失败再试 `https://daily-cloudcode-pa.sandbox.googleapis.com`。禁止使用企业端点 `cloudcode-pa.googleapis.com`。
+- Gemini CLI 回退端点：`POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota`（先调 `loadCodeAssist` 探测套餐与 projectId）；当凭据来自 `oauth_creds.json`（含 `expiry_date` / `project_id`）时优先走 Gemini CLI 通道，否则优先走 Antigravity 通道并在非认证错误时自动回退。
 - 请求体 `{}`；请求头只有 `Authorization: Bearer <access token>`、`Content-Type: application/json`、`User-Agent`。
 - `User-Agent`：`antigravity/cli/<版本> (aidev_client; os_type=<os>; arch=<arch>; auth_method=consumer)`；版本 < `1.3.0` 回落 `1.5.10`。低于该版本的旧格式拿不到 Pro/Ultra 的 Argon 分组。
 - 响应：
@@ -72,7 +74,7 @@
 | Kimi | `GET https://api.kimi.com/coding/v1/usages` | `usages.limit_5h/limit_7d.used_ratio`、`reset_time` | 官方 |
 | ChatGPT / Codex | `GET https://chatgpt.com/backend-api/wham/usage` | `rate_limit.primary_window/secondary_window.used_percent` + `limit_window_seconds` | 社区逆向 |
 | Claude | `GET https://api.anthropic.com/api/oauth/usage` | `five_hour/seven_day.utilization`、`resets_at`；需要 `user:profile` | 官方 |
-| Gemini | `POST https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` | `buckets[].remainingFraction`、`resetTime` | 官方 |
+| Google / Antigravity | `daily-cloudcode-pa.googleapis.com` / `cloudcode-pa.googleapis.com` | `groups[].buckets[].remainingFraction`、`resetTime` | 社区逆向 / 官方 |
 | GLM | `GET https://api.z.ai/api/monitor/usage/quota/limit` | `data.limits[].percentage/currentValue/usage/nextResetTime`；中国区回退 `open.bigmodel.cn` | 社区逆向 |
 | Qwen | 控制台 RPC（国际/中国区） | `per5Hour/perWeek/perBillMonth` used/total | 社区逆向 |
 | MiniMax | `GET https://www.minimax.io/v1/token_plan/remains` | `model_remains[].current_interval_*_count` | 社区逆向 |

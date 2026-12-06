@@ -6,11 +6,10 @@
             if (connection === undefined || connection === null || connection.rpc === undefined) return;
             ctx.inject(["slots", "connection"], (scope) => {
                 let disposeBalance;
-                let disposeAuth;
-                let disposeModels;
+                let disposeSettings;
                 const timers = [];
                 const install = () => {
-                    if (disposeBalance !== undefined && disposeAuth !== undefined && disposeModels !== undefined) return true;
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) return true;
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -24,23 +23,14 @@
                             inject: (wide) => (modelDirectories === undefined ? { rpc, wide } : { rpc, wide, modelDirectories })
                         }, BalanceCard));
                     }
-                    if (disposeAuth === undefined) {
-                        disposeAuth = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                    if (disposeSettings === undefined) {
+                        disposeSettings = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
                             name: SETTINGS_SECTION_SLOT,
                             id: "dsh-subscription-management-auth",
                             order: 17,
-                            label: "订阅认证",
+                            label: "订阅管理",
                             inject: () => ({ rpc })
-                        }, SubscriptionAuthSettings));
-                    }
-                    if (disposeModels === undefined) {
-                        disposeModels = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
-                            name: SETTINGS_SECTION_SLOT,
-                            id: "dsh-subscription-management-models",
-                            order: 18,
-                            label: "订阅模型",
-                            inject: () => ({ rpc })
-                        }, SubscriptionModelSettings));
+                        }, SubscriptionSettings));
                     }
                     return true;
                 };
@@ -51,8 +41,7 @@
                 }
                 return () => {
                     for (const timer of timers) clearTimeout(timer);
-                    try { disposeModels?.(); } catch { /* ignore */ }
-                    try { disposeAuth?.(); } catch { /* ignore */ }
+                    try { disposeSettings?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };
             });
@@ -129,6 +118,12 @@
                 modelDraftFromProvider,
                 reorderList,
                 mergeDiscoveredModels,
+                filterVerifiedModelProviders,
+                filterDiscoveredModels,
+                applySelectedDiscoveredModels,
+                SubscriptionSettings,
+                SubscriptionAuthSettings,
+                SubscriptionModelSettings,
                 validateModelDraft,
                 serializeModelDraft
             };

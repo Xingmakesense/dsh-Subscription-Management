@@ -1,6 +1,6 @@
 # dsh-Subscription-Management
 
-> 版本 `1.5.1` · 需要 DSH `>= 0.2.1-rc.2`
+> 版本 `1.5.2` · 需要 DSH `>= 0.2.1-rc.2`
 
 DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 
@@ -22,8 +22,7 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 - 卡片每 5 分钟自动刷新：定时器每分钟唤醒，只在满 5 分钟、页面可见、且没有请求在途时触发；手动刷新与轮次结束刷新会重置窗口，隐藏标签页不轮询。
 - 余额与今日用量来自 DeepSeek 官方余额接口或 DSH `deepseekAccount`，今日用量由插件自己的余额差账本计算。
 - **卡片布局保持原样**：仍然只显示当前模型对应厂商的三个窗口与横条；其余已配置厂商的额度写在同一张卡片的悬停提示里（“其他订阅：…”）。认证成功后卡片立刻切换到该厂商并刷新额度，不需要等 5 分钟。
-- 设置页“订阅认证”一行一个厂商，常态收起，悬停或点击展开账户卡；管理模式可拖动显示/隐藏并保存。
-- 设置页“订阅模型”可直接对插件挂载的直连提供方（`claude-subscription`、`codex-subscription`、`mistral-subscription`、Protocom 等）编辑显示名称、API 地址、API 协议、Vibe 额度分流策略以及模型目录（拖动排序、增删模型、上下文窗口、最大输出 token、输入类型与推理档位、一键获取可用模型与恢复默认），保存即热更新生效，无需手动修改 `cordis.patch.yml`。
+- 设置页“订阅管理”通过顶部左右滑块在“厂商管理”与“模型管理”之间切换：厂商管理一行一个厂商（常态收起、悬停或点击展开账户卡、管理模式可拖动显示/隐藏并保存）；**模型管理仅显示当前已认证成功的直连订阅厂商**（`claude-subscription`、`codex-subscription`、`mistral-subscription`、Protocom 等），支持直接编辑显示名称、API 地址、API 协议、Vibe 额度分流策略以及模型目录（拖动排序、增删模型、上下文窗口、最大输出 token、输入类型与推理档位、恢复默认），点击“获取可用模型”后会在屏幕中心弹出“选择模型”查找与勾选弹窗，确认后更新模型列表并保存热更新生效，无需手动修改 `cordis.patch.yml`。
 - 认证、额度与 RPC 全部使用插件自己的 `/dsh-subscription-management` 前缀和 `dsh-subscription-management:auth` 事件，不占用其他插件的接口。
 
 ## 官方订阅：API Key 与控制台
@@ -51,8 +50,7 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 | Claude | Claude Code 只读导入或 OAuth JSON | 额度 `api.anthropic.com/api/oauth/usage`（需 `user:profile`）；模型由本插件挂载的 `claude-subscription` 服务 |
 | GLM | Z.ai / GLM Coding Plan API Key | Z.ai quota 接口，中国区回退 |
 | Qwen | Alibaba Coding Plan / DashScope API Key | Alibaba Coding Plan console RPC，国际/中国区回退 |
-| Gemini | Gemini CLI OAuth 只读导入 | `v1internal:retrieveUserQuota` |
-| Google Antigravity | `agy` 只读导入或粘贴 token JSON | `v1internal:retrieveUserQuotaSummary`：5 小时 + 周窗口 |
+| Google / Antigravity | `agy` / `gemini` 只读导入或粘贴 OAuth JSON | 已合并数据源：按凭据自动读取 Antigravity `v1internal:retrieveUserQuotaSummary`（5 小时 + 周窗口）或 Gemini `v1internal:retrieveUserQuota` |
 | Mistral | Mistral API Key / PKCE 浏览器登录 | `GET https://api.mistral.ai/v1/billing/budget`：月度等价额度（优先展示 Vibe Code 额度池）；原生直连 `mistral-subscription` 按 `vibe_budget` 资格自动附带 `metadata.call_source` 走 Vibe 额度，不修改系统提示词并附带 `x-affinity` 以保持缓存命中 |
 | Devin | `devin-session-token$` 会话 Token | Codeium `GetUserStatus` |
 | Kilo | Kilo API Token 或 CLI 只读导入 | `app.kilo.ai/api/trpc` |
@@ -78,7 +76,7 @@ Claude 与 Codex 的静态模型目录写在 `host/provider-runtime/subscription
 ## 性能、内存与磁盘优化
 
 - **直连零代理**：Mistral Vibe 不再启动本地 HTTP 转发桥，消除回环网络跳数、请求体重复解析/序列化以及本地 `requests.jsonl` 磁盘写入。
-- **按需后台刷新**：侧栏卡片先通过单次 `auth/status` 发现真正已配置的厂商，只刷新已配置厂商（不再初始化或每 5 分钟轮询全部 18 家目录厂商）。
+- **按需后台刷新**：侧栏卡片先通过单次 `auth/status` 发现真正已配置的厂商，只刷新已配置厂商（不再初始化或每 5 分钟轮询全部 17 家目录厂商）。
 - **多层复用与有界缓存**：Mistral 额度探测在 `usage` 查询与模型请求之间共享（10 分钟 TTL、最多 16 项）；非强制 `usage` RPC 共享 30 秒缓存；`Intl` 格式化器与 `SUBSCRIPTION_VENDORS` 索引在模块加载时预编译；OAuth/PKCE 进行中流表限制上限 16 项。
 - **磁盘写入合并**：DeepSeek 今日余额账本与 `status.json` 在状态未变化时跳过多余的临时文件写入与原子重命名。
 

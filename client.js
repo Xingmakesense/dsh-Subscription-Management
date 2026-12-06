@@ -6,6 +6,12 @@ window.__ModuleLoader__.load({
 const module = { exports: {} };
         const exports = module.exports;
         const react = require("react");
+        let reactDom;
+        try {
+            reactDom = require("react-dom");
+        } catch {
+            reactDom = undefined;
+        }
         const name = "dsh-subscription-management";
         const inject = ["slots"];
         //#endregion
@@ -151,54 +157,35 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
     "quotaSource": "official"
   },
   {
-    "id": "gemini",
-    "name": "Gemini",
-    "plan": "Gemini Code Assist",
-    "methods": [
-      "cli"
-    ],
-    "usage": "gemini",
-    "api": "open",
-    "host": "google.com",
-    "consoleUrl": "https://gemini.google.com/usage",
-    "cli": {
-      "kind": "gemini",
-      "label": "Gemini CLI",
-      "command": "gemini"
-    },
-    "authHint": "先在 Gemini CLI 完成 Google OAuth，再导入 oauth_creds.json；API Key 与 Vertex AI 不用于此订阅额度。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "gemini",
-      "google-gemini",
-      "gemini-cli",
-      "google"
-    ],
-    "quotaSource": "official"
-  },
-  {
-    "id": "antigravity",
-    "name": "Google Antigravity",
-    "plan": "Antigravity Pro / Ultra",
+    "id": "google",
+    "name": "Google / Antigravity",
+    "plan": "Gemini / Antigravity",
     "methods": [
       "cli",
       "oauth"
     ],
-    "usage": "antigravity",
+    "usage": "google",
     "api": "closed",
     "apiConfig": false,
     "host": "google.com",
+    "hosts": [
+      "google.com",
+      "antigravity.google"
+    ],
     "consoleUrl": "https://antigravity.google",
     "cli": {
-      "kind": "antigravity",
-      "label": "Antigravity CLI",
-      "command": "agy"
+      "kind": "google",
+      "label": "Antigravity / Gemini CLI",
+      "command": "agy / gemini"
     },
-    "authHint": "先在 Antigravity CLI 完成 Google 登录（agy），再导入 ~/.gemini/antigravity-cli/antigravity-oauth-token；Windows 的凭据通常在“凭据管理器”的 gemini:antigravity 条目里，浏览器不读取系统凭据库，可直接粘贴该 JSON。官方只提供 `agy /usage`，这里的 5 小时与周窗口来自 v1internal:retrieveUserQuotaSummary（社区逆向）。",
+    "authHint": "已合并 Google Antigravity（agy）与 Gemini CLI（gemini）数据源：支持自动导入 ~/.gemini/antigravity-cli/antigravity-oauth-token 或 ~/.gemini/oauth_creds.json，也可粘贴完整 OAuth token JSON（Windows 的 agy 凭据通常在“凭据管理器”的 gemini:antigravity 条目中）。额度会按凭据来源自动读取 Antigravity 5小时/周窗口或 Gemini Code Assist 额度。",
     "modelSetup": "manual",
     "quotaKind": "percent",
     "providerIds": [
+      "google",
+      "gemini",
+      "google-gemini",
+      "gemini-cli",
       "antigravity",
       "agy",
       "google-antigravity",
@@ -1940,6 +1927,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             try { window.localStorage.setItem(key, JSON.stringify([...new Set(value)])); } catch { /* optional */ }
         }
 
+        const LEGACY_VENDOR_ALIASES = Object.freeze({ gemini: "google", antigravity: "google" });
+
+        function canonicalClientVendorId(id) {
+            return typeof id === "string" ? (LEGACY_VENDOR_ALIASES[id] ?? id) : id;
+        }
+
         function readActiveVendor() {
             try {
                 const raw = window.localStorage.getItem(SUBSCRIPTION_ACTIVE_KEY);
@@ -1950,7 +1943,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 } catch {
                     // Older builds also stored a plain vendor id.
                 }
-                return VENDOR_BY_ID.has(value) ? value : undefined;
+                const canonical = canonicalClientVendorId(value);
+                return VENDOR_BY_ID.has(canonical) ? canonical : undefined;
             } catch {
                 return undefined;
             }
@@ -1992,7 +1986,10 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const url = new URL(value);
                 const host = url.hostname.toLowerCase();
                 if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
-                if (vendor?.host !== undefined && host !== vendor.host && !host.endsWith(`.${vendor.host}`)) {
+                const allowedHosts = Array.isArray(vendor?.hosts)
+                    ? vendor.hosts
+                    : (vendor?.host !== undefined ? [vendor.host] : []);
+                if (allowedHosts.length > 0 && !allowedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
                     return undefined;
                 }
                 return url.href;
@@ -2029,8 +2026,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         const authCss = `
 .dsh-dsm-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
 .dsh-dsm-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsh-dsm-auth h2,.dsh-dsm-auth p { margin:0; }
+.dsh-dsm-auth h2,.dsh-dsm-auth h3,.dsh-dsm-auth p { margin:0; }
 .dsh-dsm-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-auth h3 { font-size:14px; line-height:20px; font-weight:500; }
 .dsh-dsm-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
 .dsh-dsm-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
 .dsh-dsm-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
@@ -2121,7 +2119,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, busy ? "处理中…" : verified ? "已验证" : "未验证") : null);
         }
 
-        function SubscriptionAuthSettings({ rpc }) {
+        function SubscriptionAuthSettings({ rpc, embedded = false }) {
             const [order, setOrder] = react.useState(() => vendorOrder(readStoredList(SUBSCRIPTION_HIDDEN_KEY)));
             const [hidden, setHidden] = react.useState(() => knownVendorIds(readStoredList(SUBSCRIPTION_HIDDEN_KEY)));
             const [draftOrder, setDraftOrder] = react.useState([]);
@@ -2534,7 +2532,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                                 ? "该订阅的 API Key 由你在官方控制台自行创建，本插件不会替你配置模型或 provider；创建后请到 DSH 设置 → 模型 手动添加。"
                                 : "本插件不会替你配置模型或 provider；请在 DSH 设置 → 模型 中手动配置。")
                         : react.createElement("p", { className: "dsh-dsm-authHint" },
-                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“订阅模型”页面继续增删或编辑模型。"),
+                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“模型管理”标签页继续增删或编辑模型。"),
                     vendor.groups ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
                         vendor.groups.map((entry) => react.createElement("span", { className: "dsh-dsm-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
@@ -2636,7 +2634,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 react.createElement("div", { className: "dsh-dsm-nativeGuide" },
                     "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
                 react.createElement("div", { className: "dsh-dsm-authHead" },
-                    react.createElement("h2", null, "订阅认证"),
+                    react.createElement(embedded ? "h3" : "h2", null, embedded ? "厂商管理" : "订阅认证"),
                     react.createElement("div", { className: "dsh-dsm-authForm" },
                         managing ? react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: restoreDefaults }, "恢复默认") : null,
                         react.createElement("button", {
@@ -2644,7 +2642,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                             onClick: managing ? saveManaging : startManaging
                         }, managing ? "保存" : "管理"))),
                 react.createElement("p", { className: "dsh-dsm-authHint" },
-                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请前往设置 → 订阅模型编辑。厂商凭据与账户摘要在此展开。"),
+                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请切换到上方“模型管理”编辑。厂商凭据与账户摘要在此展开。"),
                 react.createElement("p", { className: "dsh-dsm-authHint" },
                     "订阅按提供商精确匹配：只有当前模型所属的 provider 完全属于某厂商时，侧栏卡片才显示该厂商的额度；第三方中转商提供的同款模型（例如中转来的 GLM）不会切换订阅套餐。"),
                 managing
@@ -2770,6 +2768,30 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             return merged;
         }
 
+        function filterVerifiedModelProviders(providers) {
+            return (Array.isArray(providers) ? providers : []).filter((entry) => entry?.verified === true);
+        }
+
+        function filterDiscoveredModels(models, query) {
+            const list = Array.isArray(models) ? models : [];
+            const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+            if (needle.length === 0) return list;
+            return list.filter((item) => {
+                const id = String(item?.id ?? "").toLowerCase();
+                const nameText = String(item?.name ?? "").toLowerCase();
+                return id.includes(needle) || nameText.includes(needle);
+            });
+        }
+
+        function applySelectedDiscoveredModels(existingModels, discoveredModels, selectedIds) {
+            const selected = selectedIds instanceof Set
+                ? selectedIds
+                : new Set(Array.isArray(selectedIds) ? selectedIds : []);
+            const chosen = (Array.isArray(discoveredModels) ? discoveredModels : [])
+                .filter((item) => selected.has(String(item?.id ?? "").trim()));
+            return mergeDiscoveredModels(existingModels, chosen);
+        }
+
         function validateModelDraft(draft, meta) {
             if (!draft || typeof draft !== "object") return "配置草稿无效";
             const urlText = String(draft.baseURL ?? "").trim();
@@ -2859,10 +2881,19 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         const modelSettingsCss = `
+.dsh-dsm-settings { display:flex; flex-direction:column; gap:12px; max-width:760px; color:var(--dsw-alias-label-primary); }
+.dsh-dsm-settingsHead { display:flex; flex-direction:column; gap:4px; }
+.dsh-dsm-settingsHead h2,.dsh-dsm-settingsHead p { margin:0; }
+.dsh-dsm-settingsHead h2 { font-size:18px; line-height:26px; font-weight:600; }
+.dsh-dsm-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:3px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-sunken,rgba(255,255,255,0.03)); }
+.dsh-dsm-tab { min-width:0; padding:6px 12px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font:inherit; font-size:13px; line-height:18px; font-weight:500; cursor:pointer; transition:background .15s ease,color .15s ease; }
+.dsh-dsm-tab:hover { color:var(--dsw-alias-label-primary); }
+.dsh-dsm-tab[aria-selected=true] { background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-border-l2,rgba(255,255,255,0.14))); color:var(--dsw-alias-label-primary); }
 .dsh-dsm-models { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
 .dsh-dsm-modelsHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsh-dsm-models h2,.dsh-dsm-models p { margin:0; }
+.dsh-dsm-models h2,.dsh-dsm-models h3,.dsh-dsm-models p { margin:0; }
 .dsh-dsm-models h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-models h3 { font-size:14px; line-height:20px; font-weight:500; }
 .dsh-dsm-routeCard { border:1px solid var(--dsw-alias-border-l2); border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); overflow:hidden; }
 .dsh-dsm-routeHeader { display:flex; align-items:center; gap:8px; min-height:42px; padding:8px 12px; }
 .dsh-dsm-routeTitle { font-size:13px; font-weight:600; color:var(--dsw-alias-label-primary); }
@@ -2896,6 +2927,18 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 .dsh-dsm-effortRow { display:grid; grid-template-columns:1fr 1fr auto auto; gap:8px; align-items:center; }
 .dsh-dsm-footerRow { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding-top:4px; }
 .dsh-dsm-footerBtns { display:flex; align-items:center; gap:8px; margin-left:auto; }
+.dsh-dsm-modalOverlay { position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.58); backdrop-filter:blur(2px); }
+.dsh-dsm-modal { box-sizing:border-box; width:min(440px,calc(100vw - 32px)); max-height:min(560px,calc(100vh - 48px)); display:flex; flex-direction:column; gap:12px; padding:18px; border:1px solid var(--dsw-alias-border-l2); border-radius:12px; background:var(--dsw-alias-bg-layer-1,#18191d); color:var(--dsw-alias-label-primary); box-shadow:0 18px 48px rgba(0,0,0,0.45); }
+.dsh-dsm-modalHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dsh-dsm-modalHead h3 { margin:0; font-size:16px; line-height:22px; font-weight:600; }
+.dsh-dsm-modalSearchRow { display:flex; align-items:center; gap:10px; }
+.dsh-dsm-modalSearch { min-width:0; flex:1; }
+.dsh-dsm-modalList { display:flex; flex-direction:column; gap:6px; min-height:120px; max-height:320px; overflow-y:auto; padding-right:4px; }
+.dsh-dsm-modalOption { display:flex; align-items:center; gap:10px; padding:5px 4px; border-radius:6px; cursor:pointer; font-size:13px; line-height:18px; user-select:none; }
+.dsh-dsm-modalOption:hover { background:var(--dsw-alias-bg-sunken,rgba(255,255,255,0.04)); }
+.dsh-dsm-modalOption input { flex:none; width:15px; height:15px; margin:0; cursor:pointer; }
+.dsh-dsm-modalModelId { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:13px; }
+.dsh-dsm-modalFooter { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding-top:4px; }
 `;
 
         function PillSwitch({ checked, label, onChange }) {
@@ -2909,7 +2952,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, react.createElement("span", { className: "dsh-dsm-switchThumb" }));
         }
 
-        function SubscriptionModelSettings({ rpc }) {
+        function SubscriptionModelSettings({ rpc, embedded = false }) {
             const [providers, setProviders] = react.useState([]);
             const [loading, setLoading] = react.useState(true);
             const [editingProvider, setEditingProvider] = react.useState(undefined);
@@ -2919,6 +2962,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const [busyAction, setBusyAction] = react.useState(undefined);
             const [error, setError] = react.useState(undefined);
             const [notice, setNotice] = react.useState(undefined);
+            const [discoverModal, setDiscoverModal] = react.useState(undefined);
+            const [discoverQuery, setDiscoverQuery] = react.useState("");
+            const [discoverSelected, setDiscoverSelected] = react.useState(() => new Set());
             const dragModelIndex = react.useRef(undefined);
 
             const call = react.useCallback((endpoint, payload = {}) => {
@@ -2945,6 +2991,37 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             react.useEffect(() => {
                 void loadProviders();
             }, [loadProviders]);
+
+            react.useEffect(() => {
+                if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+                const onAuth = () => { void loadProviders(); };
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+                return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+            }, [loadProviders]);
+
+            react.useEffect(() => {
+                if (discoverModal === undefined || typeof window === "undefined" || typeof window.addEventListener !== "function") {
+                    return undefined;
+                }
+                const onKeyDown = (event) => {
+                    if (event.key === "Escape") {
+                        setDiscoverModal(undefined);
+                    }
+                };
+                window.addEventListener("keydown", onKeyDown);
+                return () => window.removeEventListener("keydown", onKeyDown);
+            }, [discoverModal]);
+
+            const verifiedProviders = react.useMemo(() => filterVerifiedModelProviders(providers), [providers]);
+
+            react.useEffect(() => {
+                if (editingProvider === undefined) return;
+                if (!verifiedProviders.some((entry) => entry.provider === editingProvider)) {
+                    setEditingProvider(undefined);
+                    setDraft(undefined);
+                    setDiscoverModal(undefined);
+                }
+            }, [editingProvider, verifiedProviders]);
 
             const openEditor = (providerEntry) => {
                 if (editingProvider === providerEntry.provider) {
@@ -3038,18 +3115,29 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         provider: providerEntry.provider,
                         baseURL: draft.baseURL
                     });
-                    const discovered = Array.isArray(res?.models) ? res.models : [];
+                    const rawList = Array.isArray(res?.models) ? res.models : [];
+                    const seenIds = new Set();
+                    const discovered = [];
+                    for (const item of rawList) {
+                        const entry = cloneModelEntry(item);
+                        const id = entry.id.trim();
+                        if (!id || seenIds.has(id)) continue;
+                        seenIds.add(id);
+                        discovered.push({ ...entry, id });
+                    }
                     if (discovered.length === 0) {
                         setNotice("上游未返回可用的模型列表");
                         return;
                     }
-                    const nextModels = mergeDiscoveredModels(draft.models, discovered);
-                    setDraft((prev) => (prev === undefined ? prev : {
-                        ...prev,
-                        customized: true,
-                        models: nextModels
-                    }));
-                    setNotice(`已获取 ${nextModels.length} 个可用模型，点击“保存”应用修改`);
+                    const existingIds = new Set(
+                        draft.models.map((item) => String(item?.id ?? "").trim()).filter((id) => id.length > 0)
+                    );
+                    const initialSelected = new Set(
+                        discovered.filter((item) => existingIds.has(item.id)).map((item) => item.id)
+                    );
+                    setDiscoverQuery("");
+                    setDiscoverSelected(initialSelected);
+                    setDiscoverModal({ provider: providerEntry.provider, models: discovered });
                 } catch (cause) {
                     setError(cause?.message ?? "获取可用模型失败");
                 } finally {
@@ -3306,7 +3394,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 if (draft === undefined || draft.provider !== providerEntry.provider) return null;
                 return react.createElement("div", { className: "dsh-dsm-routeBody" },
                     !providerEntry.configured ? react.createElement("p", { className: "dsh-dsm-authHint" },
-                        `当前尚未配置「${providerEntry.vendorName}」凭据；编辑的模型目录会预先保存，前往“订阅认证”完成登录后即可激活对话。`) : null,
+                        `当前尚未配置「${providerEntry.vendorName}」凭据；编辑的模型目录会预先保存，切换到“厂商管理”完成登录后即可激活对话。`) : null,
                     react.createElement("div", { className: "dsh-dsm-switchRow" },
                         react.createElement("span", { className: "dsh-dsm-fieldLabel" }, "启用此提供方路由"),
                         react.createElement(PillSwitch, {
@@ -3446,17 +3534,114 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                             }, busyAction === "save" ? "保存中…" : "保存"))));
             };
 
-            const sortedProviders = react.useMemo(() => {
-                return [...providers].sort((left, right) => {
-                    const leftScore = left.configured ? 0 : 1;
-                    const rightScore = right.configured ? 0 : 1;
-                    return leftScore - rightScore;
-                });
-            }, [providers]);
+            const renderDiscoverModal = () => {
+                if (discoverModal === undefined) return null;
+                const filtered = filterDiscoveredModels(discoverModal.models, discoverQuery);
+                const allFilteredSelected = filtered.length > 0 && filtered.every((item) => discoverSelected.has(item.id));
+                const toggleSelectAll = () => {
+                    setDiscoverSelected((prev) => {
+                        const next = new Set(prev);
+                        if (allFilteredSelected) {
+                            for (const item of filtered) next.delete(item.id);
+                        } else {
+                            for (const item of filtered) next.add(item.id);
+                        }
+                        return next;
+                    });
+                };
+                const toggleModelCheck = (id) => {
+                    setDiscoverSelected((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(id)) next.delete(id);
+                        else next.add(id);
+                        return next;
+                    });
+                };
+                const applyPickedModels = () => {
+                    if (draft === undefined) return;
+                    const nextModels = applySelectedDiscoveredModels(draft.models, discoverModal.models, discoverSelected);
+                    setDraft((prev) => (prev === undefined ? prev : {
+                        ...prev,
+                        customized: true,
+                        models: nextModels
+                    }));
+                    setDiscoverModal(undefined);
+                    setDiscoverQuery("");
+                    setNotice(`已更新模型列表（共 ${nextModels.length} 个模型），点击“保存”应用修改`);
+                };
+                const modalNode = react.createElement("div", {
+                    className: "dsh-dsm-modalOverlay",
+                    onClick: () => setDiscoverModal(undefined)
+                },
+                react.createElement("div", {
+                    className: "dsh-dsm-modal",
+                    role: "dialog",
+                    "aria-modal": "true",
+                    "aria-label": "选择模型",
+                    onClick: (event) => event.stopPropagation()
+                },
+                react.createElement("div", { className: "dsh-dsm-modalHead" },
+                    react.createElement("h3", null, "选择模型"),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-iconBtn",
+                        "aria-label": "关闭",
+                        onClick: () => setDiscoverModal(undefined)
+                    }, "✕")),
+                react.createElement("p", { className: "dsh-dsm-authHint" },
+                    "以下是模型提供商的可用模型，勾选的模型即为模型列表。"),
+                react.createElement("div", { className: "dsh-dsm-modalSearchRow" },
+                    react.createElement("input", {
+                        className: "dsh-dsm-authInput dsh-dsm-modalSearch",
+                        value: discoverQuery,
+                        placeholder: "搜索模型",
+                        "aria-label": "搜索模型",
+                        onChange: (event) => setDiscoverQuery(event.currentTarget.value)
+                    }),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-linkButton",
+                        disabled: filtered.length === 0,
+                        onClick: toggleSelectAll
+                    }, allFilteredSelected ? "取消全选" : "全选")),
+                react.createElement("div", { className: "dsh-dsm-modalList" },
+                    filtered.length === 0
+                        ? react.createElement("div", { className: "dsh-dsm-authEmpty" }, "没有匹配的模型")
+                        : filtered.map((model) => react.createElement("label", {
+                            key: model.id,
+                            className: "dsh-dsm-modalOption"
+                        },
+                        react.createElement("input", {
+                            type: "checkbox",
+                            checked: discoverSelected.has(model.id),
+                            onChange: () => toggleModelCheck(model.id)
+                        }),
+                        react.createElement("span", {
+                            className: "dsh-dsm-modalModelId",
+                            title: model.name && model.name !== model.id ? model.name : undefined
+                        }, model.id)))),
+                react.createElement("div", { className: "dsh-dsm-modalFooter" },
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-authButton",
+                        onClick: () => setDiscoverModal(undefined)
+                    }, "取消"),
+                    react.createElement("button", {
+                        type: "button",
+                        className: "dsh-dsm-authButton",
+                        "data-primary": "true",
+                        onClick: applyPickedModels
+                    }, "更新列表"))));
+                if (reactDom !== undefined && typeof reactDom.createPortal === "function"
+                    && typeof document !== "undefined" && document.body !== null && document.body !== undefined) {
+                    return reactDom.createPortal(modalNode, document.body);
+                }
+                return modalNode;
+            };
 
             return react.createElement("section", { className: "dsh-dsm-models", "data-dsh-plugin": name },
                 react.createElement("div", { className: "dsh-dsm-modelsHead" },
-                    react.createElement("h2", null, "订阅模型"),
+                    react.createElement(embedded ? "h3" : "h2", null, embedded ? "模型管理" : "订阅模型"),
                     react.createElement("button", {
                         type: "button",
                         className: "dsh-dsm-authButton",
@@ -3464,15 +3649,16 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         onClick: () => void loadProviders()
                     }, loading ? "读取中…" : "刷新")),
                 react.createElement("p", { className: "dsh-dsm-authHint" },
-                    "在此直接增删或编辑由本插件挂载的直连订阅提供方（Claude / ChatGPT / Mistral Vibe / Protocom 等）及其模型目录、上下文窗口、图片输入与推理档位；修改后即时生效，无需手动编辑 cordis.patch.yml。"),
+                    "仅显示当前已认证成功的直连订阅厂商（Claude / ChatGPT / Mistral Vibe / Protocom 等）；可编辑模型目录、上下文窗口、图片输入与推理档位，保存即时生效。"),
                 editingProvider === undefined && error !== undefined
                     ? react.createElement("p", { className: "dsh-dsm-authError", role: "alert" }, error)
                     : null,
-                sortedProviders.length === 0 && !loading
-                    ? react.createElement("div", { className: "dsh-dsm-authEmpty" }, "暂无已挂载的订阅提供方。")
-                    : sortedProviders.map((entry) => {
+                verifiedProviders.length === 0 && !loading
+                    ? react.createElement("div", { className: "dsh-dsm-authEmpty" },
+                        "暂无已认证成功的直连订阅厂商。请先在“厂商管理”中完成认证（如 Claude、ChatGPT、Mistral、Protocom 等）。")
+                    : verifiedProviders.map((entry) => {
                         const isOpen = editingProvider === entry.provider;
-                        const active = entry.configured && entry.enabled !== false;
+                        const active = entry.enabled !== false;
                         return react.createElement("div", { key: entry.provider, className: "dsh-dsm-routeCard" },
                             react.createElement("div", { className: "dsh-dsm-routeHeader" },
                                 react.createElement("span", {
@@ -3485,9 +3671,6 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                                 entry.customized
                                     ? react.createElement("span", { className: "dsh-dsm-routeTag" }, "自定义")
                                     : null,
-                                !entry.configured
-                                    ? react.createElement("span", { className: "dsh-dsm-routeTag" }, "未认证")
-                                    : null,
                                 react.createElement("span", { className: "dsh-dsm-routeSpacer" }),
                                 react.createElement("button", {
                                     type: "button",
@@ -3496,7 +3679,35 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                                     onClick: () => openEditor(entry)
                                 }, isOpen ? "收起" : "编辑")),
                             isOpen ? renderProviderBody(entry) : null);
-                    }));
+                    }),
+                renderDiscoverModal());
+        }
+
+        function SubscriptionSettings({ rpc }) {
+            const [activeTab, setActiveTab] = react.useState("vendors");
+            return react.createElement("section", { className: "dsh-dsm-settings", "data-dsh-plugin": name },
+                react.createElement("div", { className: "dsh-dsm-settingsHead" },
+                    react.createElement("h2", null, "订阅管理"),
+                    react.createElement("p", { className: "dsh-dsm-authHint" },
+                        "管理订阅厂商认证，以及已认证直连订阅厂商的模型目录。")),
+                react.createElement("div", { className: "dsh-dsm-tabs", role: "tablist", "aria-label": "订阅管理视图" },
+                    react.createElement("button", {
+                        type: "button",
+                        role: "tab",
+                        className: "dsh-dsm-tab",
+                        "aria-selected": activeTab === "vendors",
+                        onClick: () => setActiveTab("vendors")
+                    }, "厂商管理"),
+                    react.createElement("button", {
+                        type: "button",
+                        role: "tab",
+                        className: "dsh-dsm-tab",
+                        "aria-selected": activeTab === "models",
+                        onClick: () => setActiveTab("models")
+                    }, "模型管理")),
+                activeTab === "vendors"
+                    ? react.createElement(SubscriptionAuthSettings, { rpc, embedded: true })
+                    : react.createElement(SubscriptionModelSettings, { rpc, embedded: true }));
         }
         //#endregion
 
@@ -3526,11 +3737,10 @@ const BALANCE_SLOT = "sidebar.footer.action";
             if (connection === undefined || connection === null || connection.rpc === undefined) return;
             ctx.inject(["slots", "connection"], (scope) => {
                 let disposeBalance;
-                let disposeAuth;
-                let disposeModels;
+                let disposeSettings;
                 const timers = [];
                 const install = () => {
-                    if (disposeBalance !== undefined && disposeAuth !== undefined && disposeModels !== undefined) return true;
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) return true;
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -3544,23 +3754,14 @@ const BALANCE_SLOT = "sidebar.footer.action";
                             inject: (wide) => (modelDirectories === undefined ? { rpc, wide } : { rpc, wide, modelDirectories })
                         }, BalanceCard));
                     }
-                    if (disposeAuth === undefined) {
-                        disposeAuth = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
+                    if (disposeSettings === undefined) {
+                        disposeSettings = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
                             name: SETTINGS_SECTION_SLOT,
                             id: "dsh-subscription-management-auth",
                             order: 17,
-                            label: "订阅认证",
+                            label: "订阅管理",
                             inject: () => ({ rpc })
-                        }, SubscriptionAuthSettings));
-                    }
-                    if (disposeModels === undefined) {
-                        disposeModels = slots.inject(SETTINGS_SECTION_SLOT, () => slots.register({
-                            name: SETTINGS_SECTION_SLOT,
-                            id: "dsh-subscription-management-models",
-                            order: 18,
-                            label: "订阅模型",
-                            inject: () => ({ rpc })
-                        }, SubscriptionModelSettings));
+                        }, SubscriptionSettings));
                     }
                     return true;
                 };
@@ -3571,8 +3772,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 }
                 return () => {
                     for (const timer of timers) clearTimeout(timer);
-                    try { disposeModels?.(); } catch { /* ignore */ }
-                    try { disposeAuth?.(); } catch { /* ignore */ }
+                    try { disposeSettings?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };
             });
@@ -3649,6 +3849,12 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 modelDraftFromProvider,
                 reorderList,
                 mergeDiscoveredModels,
+                filterVerifiedModelProviders,
+                filterDiscoveredModels,
+                applySelectedDiscoveredModels,
+                SubscriptionSettings,
+                SubscriptionAuthSettings,
+                SubscriptionModelSettings,
                 validateModelDraft,
                 serializeModelDraft
             };

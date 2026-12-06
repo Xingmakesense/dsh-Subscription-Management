@@ -17,6 +17,12 @@
             try { window.localStorage.setItem(key, JSON.stringify([...new Set(value)])); } catch { /* optional */ }
         }
 
+        const LEGACY_VENDOR_ALIASES = Object.freeze({ gemini: "google", antigravity: "google" });
+
+        function canonicalClientVendorId(id) {
+            return typeof id === "string" ? (LEGACY_VENDOR_ALIASES[id] ?? id) : id;
+        }
+
         function readActiveVendor() {
             try {
                 const raw = window.localStorage.getItem(SUBSCRIPTION_ACTIVE_KEY);
@@ -27,7 +33,8 @@
                 } catch {
                     // Older builds also stored a plain vendor id.
                 }
-                return VENDOR_BY_ID.has(value) ? value : undefined;
+                const canonical = canonicalClientVendorId(value);
+                return VENDOR_BY_ID.has(canonical) ? canonical : undefined;
             } catch {
                 return undefined;
             }
@@ -69,7 +76,10 @@
                 const url = new URL(value);
                 const host = url.hostname.toLowerCase();
                 if (url.protocol !== "https:" || url.username !== "" || url.password !== "") return undefined;
-                if (vendor?.host !== undefined && host !== vendor.host && !host.endsWith(`.${vendor.host}`)) {
+                const allowedHosts = Array.isArray(vendor?.hosts)
+                    ? vendor.hosts
+                    : (vendor?.host !== undefined ? [vendor.host] : []);
+                if (allowedHosts.length > 0 && !allowedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
                     return undefined;
                 }
                 return url.href;
@@ -106,8 +116,9 @@
         const authCss = `
 .dsh-dsm-auth { display:flex; flex-direction:column; gap:10px; max-width:760px; color:var(--dsw-alias-label-primary); }
 .dsh-dsm-authHead { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.dsh-dsm-auth h2,.dsh-dsm-auth p { margin:0; }
+.dsh-dsm-auth h2,.dsh-dsm-auth h3,.dsh-dsm-auth p { margin:0; }
 .dsh-dsm-auth h2 { font-size:16px; line-height:24px; font-weight:500; }
+.dsh-dsm-auth h3 { font-size:14px; line-height:20px; font-weight:500; }
 .dsh-dsm-authHint { color:var(--dsw-alias-label-tertiary); font-size:12px; line-height:17px; }
 .dsh-dsm-nativeGuide { padding:8px 10px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-layer-1,transparent); color:var(--dsw-alias-label-secondary); font-size:12px; line-height:17px; }
 .dsh-dsm-authList { display:flex; flex-direction:column; overflow:hidden; border-radius:10px; background:var(--dsw-alias-bg-layer-1,transparent); }
@@ -198,7 +209,7 @@
             }, busy ? "处理中…" : verified ? "已验证" : "未验证") : null);
         }
 
-        function SubscriptionAuthSettings({ rpc }) {
+        function SubscriptionAuthSettings({ rpc, embedded = false }) {
             const [order, setOrder] = react.useState(() => vendorOrder(readStoredList(SUBSCRIPTION_HIDDEN_KEY)));
             const [hidden, setHidden] = react.useState(() => knownVendorIds(readStoredList(SUBSCRIPTION_HIDDEN_KEY)));
             const [draftOrder, setDraftOrder] = react.useState([]);
@@ -611,7 +622,7 @@
                                 ? "该订阅的 API Key 由你在官方控制台自行创建，本插件不会替你配置模型或 provider；创建后请到 DSH 设置 → 模型 手动添加。"
                                 : "本插件不会替你配置模型或 provider；请在 DSH 设置 → 模型 中手动配置。")
                         : react.createElement("p", { className: "dsh-dsm-authHint" },
-                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“订阅模型”页面继续增删或编辑模型。"),
+                            "认证通过后本插件会自动启用对应的原生 provider 分组（含上下文与图片能力）；可在“模型管理”标签页继续增删或编辑模型。"),
                     vendor.groups ? react.createElement("div", { className: "dsh-dsm-groupTabs" },
                         vendor.groups.map((entry) => react.createElement("span", { className: "dsh-dsm-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
@@ -713,7 +724,7 @@
                 react.createElement("div", { className: "dsh-dsm-nativeGuide" },
                     "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
                 react.createElement("div", { className: "dsh-dsm-authHead" },
-                    react.createElement("h2", null, "订阅认证"),
+                    react.createElement(embedded ? "h3" : "h2", null, embedded ? "厂商管理" : "订阅认证"),
                     react.createElement("div", { className: "dsh-dsm-authForm" },
                         managing ? react.createElement("button", { type: "button", className: "dsh-dsm-authButton", onClick: restoreDefaults }, "恢复默认") : null,
                         react.createElement("button", {
@@ -721,7 +732,7 @@
                             onClick: managing ? saveManaging : startManaging
                         }, managing ? "保存" : "管理"))),
                 react.createElement("p", { className: "dsh-dsm-authHint" },
-                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请前往设置 → 订阅模型编辑。厂商凭据与账户摘要在此展开。"),
+                    "插件直连订阅（Claude / ChatGPT / Mistral Vibe / Protocom 等）的模型、上下文与推理档位请切换到上方“模型管理”编辑。厂商凭据与账户摘要在此展开。"),
                 react.createElement("p", { className: "dsh-dsm-authHint" },
                     "订阅按提供商精确匹配：只有当前模型所属的 provider 完全属于某厂商时，侧栏卡片才显示该厂商的额度；第三方中转商提供的同款模型（例如中转来的 GLM）不会切换订阅套餐。"),
                 managing

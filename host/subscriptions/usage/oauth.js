@@ -27,9 +27,9 @@ const KIRO_REFRESH_URL = "https://prod.us-east-1.auth.desktop.kiro.dev/refreshTo
  * supplies the client pair through the environment instead of this repository
  * carrying a third party's OAuth secret.
  */
-function antigravityClientCredentials() {
-    const clientId = text(process.env?.AGY_CLIENT_ID);
-    const clientSecret = text(process.env?.AGY_CLIENT_SECRET);
+function googleClientCredentials() {
+    const clientId = text(process.env?.AGY_CLIENT_ID ?? process.env?.GOOGLE_OAUTH_CLIENT_ID);
+    const clientSecret = text(process.env?.AGY_CLIENT_SECRET ?? process.env?.GOOGLE_OAUTH_CLIENT_SECRET);
     return clientId === undefined || clientSecret === undefined ? undefined : { clientId, clientSecret };
 }
 
@@ -43,7 +43,7 @@ async function refreshOAuth(vendor, credential, context) {
     if (credential.source !== "manual") {
         throw fail(vendor, "AUTH", `${vendorName(vendor)} OAuth 凭据不归本模块所有，请重新连接`);
     }
-    if (!["chatgpt", "claude", "kiro", "kimi", "antigravity"].includes(vendor.id)) {
+    if (!["chatgpt", "claude", "kiro", "kimi", "google"].includes(vendor.id)) {
         throw fail(vendor, "AUTH", `${vendorName(vendor)} 不支持安全刷新此 OAuth 记录，请重新登录后更新凭据`);
     }
     const refresh = text(credential.secret.refresh);
@@ -80,11 +80,11 @@ async function refreshOAuth(vendor, credential, context) {
             headers: { "content-type": "application/json", accept: "application/json" },
             body: JSON.stringify({ refreshToken: refresh })
         };
-    } else if (vendor.id === "antigravity") {
-        const credentials = antigravityClientCredentials();
+    } else if (vendor.id === "google") {
+        const credentials = googleClientCredentials();
         if (credentials === undefined) {
             throw fail(vendor, "AUTH",
-                "Antigravity OAuth 刷新需要先设置环境变量 AGY_CLIENT_ID / AGY_CLIENT_SECRET；也可以重新运行 agy 登录后导入凭据文件");
+                "Google / Antigravity OAuth 刷新需要先设置环境变量 AGY_CLIENT_ID / AGY_CLIENT_SECRET；也可以重新运行 agy / gemini 登录后导入凭据文件");
         }
         url = "https://oauth2.googleapis.com/token";
         init = {

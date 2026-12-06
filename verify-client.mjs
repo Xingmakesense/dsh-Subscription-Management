@@ -53,6 +53,12 @@ const {
     modelDraftFromProvider,
     reorderList,
     mergeDiscoveredModels,
+    filterVerifiedModelProviders,
+    filterDiscoveredModels,
+    applySelectedDiscoveredModels,
+    SubscriptionSettings,
+    SubscriptionAuthSettings,
+    SubscriptionModelSettings,
     validateModelDraft,
     serializeModelDraft
 } = module.__test;
@@ -95,12 +101,12 @@ const {
     assert.deepEqual(disabled.slotKeys, []);
     const full = capture({ enabled: true });
     assert.deepEqual(full.injected, [["slots", "connection"]]);
-    assert.deepEqual(full.slotKeys, ["sidebar.footer.action", "settings.section", "settings.section"]);
+    assert.deepEqual(full.slotKeys, ["sidebar.footer.action", "settings.section"]);
     assert.ok(full.registrations.some((entry) => entry.id === "dsh-subscription-management-balance"));
     const auth = full.registrations.find((entry) => entry.id === "dsh-subscription-management-auth");
-    assert.equal(auth.label, "订阅认证");
-    const models = full.registrations.find((entry) => entry.id === "dsh-subscription-management-models");
-    assert.equal(models.label, "订阅模型");
+    assert.equal(auth.label, "订阅管理");
+    assert.equal(full.registrations.some((entry) => entry.id === "dsh-subscription-management-models"), false,
+        "vendor management and model management must live under one unified settings section");
     const disconnected = capture({ enabled: true }, { connection: false });
     assert.deepEqual(disconnected.injected, []);
     assert.deepEqual(disconnected.slotKeys, []);
@@ -227,7 +233,10 @@ const {
     assert.equal(vendorForHost("https://openrouter.ai/api/v1"), undefined);
     assert.equal(vendorForModel("mistral-large-4"), undefined, "bare Mistral model id must never match without provider");
     assert.equal(vendorForProvider("zai-glm"), "glm");
-    assert.equal(vendorForProvider("google-gemini"), "gemini");
+    assert.equal(vendorForProvider("google-gemini"), "google");
+    assert.equal(vendorForProvider("antigravity"), "google");
+    assert.equal(vendorForProvider("agy"), "google");
+    assert.equal(vendorForProvider("google-antigravity"), "google");
     assert.equal(vendorForProvider("anthropic-claude"), "claude");
     assert.equal(vendorForProvider("kimi-k3"), "kimi");
     assert.equal(vendorForProvider("opencode-go-sub"), "opencode-go");
@@ -481,7 +490,7 @@ const {
     await tick();
     assert.equal(sweeping.getState().vendor, "kimi");
     await sweeping.refresh(true, "mistral", { primary: false });
-    await sweeping.refresh(true, "antigravity", { primary: false });
+    await sweeping.refresh(true, "google", { primary: false });
     assert.equal(sweeping.getState().vendor, "kimi", "background reads must not change the selected vendor");
     assert.equal(sweeping.getState().usage, undefined, "the selected vendor keeps its loading state");
     assert.equal(sweeping.getState().usageByVendor.mistral.summary.name, "mistral",
@@ -556,9 +565,9 @@ const {
     const entries = vendorEntries({
         vendor: "glm",
         usage: usageOf("glm"),
-        usageByVendor: { glm: usageOf("glm"), mistral: usageOf("mistral"), antigravity: usageOf("antigravity") }
-    }, { mistral: true, antigravity: true });
-    assert.deepEqual(entries.map((entry) => entry.id), ["glm", "antigravity", "mistral"],
+        usageByVendor: { glm: usageOf("glm"), mistral: usageOf("mistral"), google: usageOf("google") }
+    }, { mistral: true, google: true });
+    assert.deepEqual(entries.map((entry) => entry.id), ["glm", "google", "mistral"],
         "the selected vendor leads and the rest follow in catalog order");
     assert.equal(entries.every((entry) => entry.pending === false), true);
     const configuredOnly = vendorEntries({ vendor: "glm", usageByVendor: { glm: usageOf("glm") } }, { claude: true });
@@ -623,17 +632,27 @@ const {
     };
 
     const empty = mount();
-    assert.equal(empty.registrations.length, 3, "the plugin must register the card and both settings sections");
+    assert.equal(empty.registrations.length, 2, "the plugin must register the card and unified settings section");
     const card = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-balance");
     const settings = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-auth");
-    const modelsSection = empty.registrations.find((entry) => entry.options.id === "dsh-subscription-management-models");
     assert.ok(card !== undefined && typeof card.component === "function");
     assert.ok(settings !== undefined && typeof settings.component === "function");
-    assert.ok(modelsSection !== undefined && typeof modelsSection.component === "function");
     card.component({ ...card.options.inject(true), useSessions: undefined });
     settings.component({ ...settings.options.inject() });
-    modelsSection.component({ ...modelsSection.options.inject() });
     assert.ok(empty.created.some((node) => node.type === "section"), "components must render a section root");
+    const settingsText = JSON.stringify(empty.created.map((node) => node.children));
+    assert.equal(settingsText.includes("厂商管理"), true, "unified settings page must include vendor management tab");
+    assert.equal(settingsText.includes("模型管理"), true, "unified settings page must include model management tab");
+
+    // Verify SubscriptionSettings switches into SubscriptionModelSettings when activeTab === "models".
+    const modelsTabCreated = [];
+    const modelsTabInstance = captured.factory((id) => (id === "react" ? fakeReactBase(modelsTabCreated, { 1: "models" }) : {}));
+    modelsTabInstance.__test.SubscriptionSettings({ rpc: { call: async () => ({ ok: true, value: { providers: [] } }) } });
+    assert.equal(
+        modelsTabCreated.some((node) => node.type === modelsTabInstance.__test.SubscriptionModelSettings && node.props?.embedded === true),
+        true,
+        "models tab must render SubscriptionModelSettings in embedded mode"
+    );
 
     // SubscriptionAuthSettings state order: 1 order, 2 hidden, 3 draftOrder,
     // 4 draftHidden, 5 managing, 6 expanded, 7 pinned, 8 accounts, 9 summaries.
@@ -642,15 +661,15 @@ const {
         limits: [{ name: "周额度", window: { duration: 1, unit: "week" }, used: 50, limit: 100, remainingPercent: 50 }],
         details: [{ label: "Gemini 5小时", text: "80%" }, { label: "Claude / GPT 5小时", text: "20%" }]
     };
-    const expandedAgy = mount({
-        6: "antigravity",
-        8: { antigravity: { configured: true, verified: true, method: "oauth" } },
-        9: { antigravity: { usage: agyUsage } }
-    });
-    const agySettings = expandedAgy.registrations.find((entry) => entry.options.id === "dsh-subscription-management-auth");
-    agySettings.component({ rpc: { call: async () => ({ ok: true, value: {} }) } });
-    const agyText = JSON.stringify(expandedAgy.created.map((node) => node.children));
-    assert.equal(agyText.includes("Gemini 5小时"), true, "an expanded Antigravity panel lists every group");
+    const expandedGoogleCreated = [];
+    const expandedGoogleInstance = captured.factory((id) => (id === "react" ? fakeReactBase(expandedGoogleCreated, {
+        6: "google",
+        8: { google: { configured: true, verified: true, method: "oauth" } },
+        9: { google: { usage: agyUsage } }
+    }) : {}));
+    expandedGoogleInstance.__test.SubscriptionAuthSettings({ rpc: { call: async () => ({ ok: true, value: {} }) }, embedded: true });
+    const agyText = JSON.stringify(expandedGoogleCreated.map((node) => node.children));
+    assert.equal(agyText.includes("Gemini 5小时"), true, "an expanded Google / Antigravity panel lists every group");
     assert.equal(agyText.includes("社区逆向"), true, "reverse-engineered quotas are labelled as such");
     assert.equal(agyText.includes("不会替你配置模型"), true,
         "the panel states that models are configured by the user");
@@ -664,16 +683,43 @@ const {
         limits: [],
         plan: "Mistral Pro"
     };
-    const expandedMistral = mount({
+    const expandedMistralCreated = [];
+    const expandedMistralInstance = captured.factory((id) => (id === "react" ? fakeReactBase(expandedMistralCreated, {
         6: "mistral",
         8: { mistral: { configured: true, verified: true, method: "api-key" } },
         9: { mistral: { usage: mistralUsage } }
-    });
-    const mistralSettings = expandedMistral.registrations.find((entry) => entry.options.id === "dsh-subscription-management-auth");
-    mistralSettings.component({ rpc: { call: async () => ({ ok: true, value: {} }) } });
-    const mistralText = JSON.stringify(expandedMistral.created.map((node) => node.children));
+    }) : {}));
+    expandedMistralInstance.__test.SubscriptionAuthSettings({ rpc: { call: async () => ({ ok: true, value: {} }) } });
+    const mistralText = JSON.stringify(expandedMistralCreated.map((node) => node.children));
     assert.equal(mistralText.includes("等价额度"), true, "an amount-valued subscription is labelled as equivalent quota");
     assert.equal(mistralText.includes("Mistral Pro"), true, "the panel shows the vendor plan");
+
+    // Model management only renders verified vendors, and renders the centered discovery modal when open.
+    const modelModalCreated = [];
+    const modelModalInstance = captured.factory((id) => (id === "react" ? fakeReactBase(modelModalCreated, {
+        1: [
+            { provider: "claude-subscription", vendorId: "claude", vendorName: "Claude", displayName: "Claude", configured: false, verified: false, enabled: true, customized: false, supportedProtocols: ["messages"], models: [] },
+            { provider: "codex-subscription", vendorId: "chatgpt", vendorName: "ChatGPT", displayName: "Codex", configured: true, verified: true, enabled: true, customized: false, supportedProtocols: ["responses"], models: [] }
+        ],
+        2: false,
+        10: {
+            provider: "codex-subscription",
+            models: [
+                { id: "gpt-5-codex", name: "GPT-5 Codex" },
+                { id: "gpt-5-mini", name: "GPT-5 Mini" }
+            ]
+        },
+        11: "codex",
+        12: new Set(["gpt-5-codex"])
+    }) : {}));
+    modelModalInstance.__test.SubscriptionModelSettings({ rpc: { call: async () => ({ ok: true, value: { providers: [] } }) }, embedded: true });
+    const modelModalText = JSON.stringify(modelModalCreated.map((node) => node.children));
+    assert.equal(modelModalText.includes("claude-subscription"), false, "unverified providers must be hidden in model management");
+    assert.equal(modelModalText.includes("codex-subscription"), true, "verified providers must be rendered in model management");
+    assert.equal(modelModalText.includes("选择模型"), true, "discovery modal title must render when open");
+    assert.equal(modelModalText.includes("更新列表"), true, "discovery modal confirm button must render");
+    assert.equal(modelModalText.includes("gpt-5-codex"), true, "matching discovered model must render");
+    assert.equal(modelModalText.includes("gpt-5-mini"), false, "non-matching discovered model must be filtered out");
 
     // The card renders one row per configured vendor, not just the selected one.
     const cardUsage = (name) => ({
@@ -686,15 +732,15 @@ const {
             status: "ready",
             vendor: "mistral",
             usage: cardUsage("Mistral"),
-            usageByVendor: { mistral: cardUsage("Mistral"), antigravity: cardUsage("Antigravity"), glm: cardUsage("GLM") }
+            usageByVendor: { mistral: cardUsage("Mistral"), google: cardUsage("Google / Antigravity"), glm: cardUsage("GLM") }
         },
         { status: "ready", data: { totalBalance: 1.63, todayUsage: 0.24, currency: "CNY" } },
         "z.ai glm-4.6",
-        { mistral: true, antigravity: true, glm: true }
+        { mistral: true, google: true, glm: true }
     );
-    assert.deepEqual(multi.entries.map((entry) => entry.id), ["mistral", "glm", "antigravity"]);
+    assert.deepEqual(multi.entries.map((entry) => entry.id), ["mistral", "glm", "google"]);
     assert.equal(multi.entries.length, 3, "every configured vendor is known to the card");
-    assert.equal(multi.title.includes("Mistral") && multi.title.includes("Antigravity") && multi.title.includes("GLM"), true);
+    assert.equal(multi.title.includes("Mistral") && multi.title.includes("Google") && multi.title.includes("GLM"), true);
 
     // The card LAYOUT must not change when other vendors are configured: the
     // slot ids, their order and the ring order of the active vendor stay
@@ -773,6 +819,26 @@ const {
 
     assert.match(validateModelDraft({ ...draft, baseURL: "https://evil.example" }, sampleProvider), /非官方域名/);
     assert.equal(validateModelDraft({ ...draft, allowCustomBaseURL: true, baseURL: "https://evil.example" }, sampleProvider), undefined);
+
+    // Verified provider filter + discovery modal search/selection helpers.
+    const filteredVerified = filterVerifiedModelProviders([
+        { provider: "claude-subscription", verified: false },
+        { provider: "codex-subscription", verified: true },
+        { provider: "mistral-subscription" }
+    ]);
+    assert.deepEqual(filteredVerified.map((p) => p.provider), ["codex-subscription"]);
+
+    const discoveredPool = [
+        { id: "mistral-large-4", name: "Mistral Large 4", contextWindow: 1_048_576, inputModalities: ["text", "image"] },
+        { id: "codestral-latest", name: "Codestral", contextWindow: 262_144, inputModalities: ["text"] },
+        { id: "devstral-2", name: "Devstral 2", contextWindow: 131_072, inputModalities: ["text"] }
+    ];
+    assert.deepEqual(filterDiscoveredModels(discoveredPool, "STRAL").map((m) => m.id), ["mistral-large-4", "codestral-latest", "devstral-2"]);
+    assert.deepEqual(filterDiscoveredModels(discoveredPool, "code").map((m) => m.id), ["codestral-latest"]);
+    const picked = applySelectedDiscoveredModels(draft.models, discoveredPool, new Set(["mistral-large-4", "devstral-2"]));
+    assert.deepEqual(picked.map((m) => m.id), ["mistral-large-4", "devstral-2"]);
+    assert.equal(picked[0].name, "Mistral Large 4", "existing model customization stays preserved after modal selection");
+    assert.equal(picked[0].reasoningEnabled, true);
 
     // Regression: first-load permission/usage error must surface in card tooltip even when usage is undefined (M2).
     const deniedMistralCard = balanceCardView(

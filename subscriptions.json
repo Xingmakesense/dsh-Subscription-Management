@@ -123,54 +123,35 @@
     "quotaSource": "official"
   },
   {
-    "id": "gemini",
-    "name": "Gemini",
-    "plan": "Gemini Code Assist",
-    "methods": [
-      "cli"
-    ],
-    "usage": "gemini",
-    "api": "open",
-    "host": "google.com",
-    "consoleUrl": "https://gemini.google.com/usage",
-    "cli": {
-      "kind": "gemini",
-      "label": "Gemini CLI",
-      "command": "gemini"
-    },
-    "authHint": "先在 Gemini CLI 完成 Google OAuth，再导入 oauth_creds.json；API Key 与 Vertex AI 不用于此订阅额度。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "gemini",
-      "google-gemini",
-      "gemini-cli",
-      "google"
-    ],
-    "quotaSource": "official"
-  },
-  {
-    "id": "antigravity",
-    "name": "Google Antigravity",
-    "plan": "Antigravity Pro / Ultra",
+    "id": "google",
+    "name": "Google / Antigravity",
+    "plan": "Gemini / Antigravity",
     "methods": [
       "cli",
       "oauth"
     ],
-    "usage": "antigravity",
+    "usage": "google",
     "api": "closed",
     "apiConfig": false,
     "host": "google.com",
+    "hosts": [
+      "google.com",
+      "antigravity.google"
+    ],
     "consoleUrl": "https://antigravity.google",
     "cli": {
-      "kind": "antigravity",
-      "label": "Antigravity CLI",
-      "command": "agy"
+      "kind": "google",
+      "label": "Antigravity / Gemini CLI",
+      "command": "agy / gemini"
     },
-    "authHint": "先在 Antigravity CLI 完成 Google 登录（agy），再导入 ~/.gemini/antigravity-cli/antigravity-oauth-token；Windows 的凭据通常在“凭据管理器”的 gemini:antigravity 条目里，浏览器不读取系统凭据库，可直接粘贴该 JSON。官方只提供 `agy /usage`，这里的 5 小时与周窗口来自 v1internal:retrieveUserQuotaSummary（社区逆向）。",
+    "authHint": "已合并 Google Antigravity（agy）与 Gemini CLI（gemini）数据源：支持自动导入 ~/.gemini/antigravity-cli/antigravity-oauth-token 或 ~/.gemini/oauth_creds.json，也可粘贴完整 OAuth token JSON（Windows 的 agy 凭据通常在“凭据管理器”的 gemini:antigravity 条目中）。额度会按凭据来源自动读取 Antigravity 5小时/周窗口或 Gemini Code Assist 额度。",
     "modelSetup": "manual",
     "quotaKind": "percent",
     "providerIds": [
+      "google",
+      "gemini",
+      "google-gemini",
+      "gemini-cli",
       "antigravity",
       "agy",
       "google-antigravity",

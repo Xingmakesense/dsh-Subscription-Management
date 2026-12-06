@@ -431,7 +431,9 @@ globalThis.fetch = async (input, init = {}) => {
         assert.equal(vendorAllowsAutoModelSetup(vendor), vendor.modelSetup === "auto");
     }
     assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "mistral")), true);
-    assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "antigravity")), false);
+    assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "google")), false);
+    assert.equal(SUBSCRIPTION_VENDORS.some((vendor) => vendor.id === "gemini" || vendor.id === "antigravity"), false,
+        "gemini and antigravity must be merged into one google entry");
 
     // Mistral quotes an equivalent monthly amount, preferring Vibe Code pool when active.
     const mistralSet = await handler("auth/api-key/set", { vendor: "mistral", apiKey: "mistral-good" });
@@ -446,23 +448,106 @@ globalThis.fetch = async (input, init = {}) => {
     const mistralRejected = await handler("auth/api-key/set", { vendor: "mistral", apiKey: "mistral-bad" });
     assert.equal(mistralRejected.value.verified, false, "a rejected Mistral key must not verify");
 
-    // Antigravity accepts agy's NESTED token document and reports both windows.
+    // Merged Google / Antigravity accepts agy's NESTED token document and reports both windows,
+    // and also accepts Gemini CLI oauth_creds.json and legacy "antigravity" / "gemini" aliases.
     const agySet = await handler("auth/token/set", {
-        vendor: "antigravity",
+        vendor: "google",
         kind: "oauth",
         token: JSON.stringify({
             token: { access_token: "agy-access", refresh_token: "agy-refresh", expiry: "2099-01-01T00:00:00Z" },
             auth_method: "consumer"
         })
     });
-    assert.equal(agySet.value.verified, true, "the nested agy token document verifies");
-    const agyUsage = await handler("usage", { vendor: "antigravity" });
+    assert.equal(agySet.value.verified, true, "the nested agy token document verifies under unified google vendor");
+    const agyUsage = await handler("usage", { vendor: "google" });
     assert.equal(agyUsage.value.usage.summary.remainingPercent, 80);
     assert.equal(agyUsage.value.usage.limits[0].remainingPercent, 50);
+    const aliasUsage = await handler("usage", { vendor: "antigravity" });
+    assert.equal(aliasUsage.value.vendor, "google", "legacy antigravity vendor id resolves to unified google");
     const agyStatus = await handler("auth/status");
-    assert.equal(agyStatus.value.vendors.antigravity.configured, true);
-    const agyKey = await handler("auth/api-key/get", { vendor: "antigravity" });
+    assert.equal(agyStatus.value.vendors.google.configured, true);
+    const agyKey = await handler("auth/api-key/get", { vendor: "google" });
     assert.equal(agyKey.ok, false, "an OAuth vendor never exposes an API key");
+
+    // Gemini CLI format via unified google vendor.
+    const geminiSavedFetch = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+        const url = String(input);
+        if (url === "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist") {
+            return json({ currentTier: { id: "standard-tier" }, cloudaicompanionProject: "proj-1" });
+        }
+        if (url === "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota") {
+            return json({ buckets: [{ modelId: "gemini-2.5-pro", remainingFraction: 0.9, resetTime: "2099-01-01T00:00:00Z" }] });
+        }
+        throw new Error(`unexpected Gemini CLI fixture URL: ${url}`);
+    };
+    const geminiSet = await handler("auth/token/set", {
+        vendor: "gemini",
+        kind: "oauth",
+        token: JSON.stringify({
+            access_token: "gem-access",
+            refresh_token: "gem-refresh",
+            expiry_date: Date.now() + 3_600_000,
+            project_id: "proj-1"
+        })
+    });
+    assert.equal(geminiSet.value.verified, true, "Gemini CLI oauth_creds JSON verifies under unified google vendor");
+    const gemUsage = await handler("usage", { vendor: "google", force: true });
+    assert.equal(gemUsage.value.usage.limits[0].remainingPercent, 90);
+    globalThis.fetch = geminiSavedFetch;
+
+    // models/list, models/save, models/reset attach live `verified` status per vendor/group.
+    store.set(vendorCredentialName("mistral"), JSON.stringify({
+        version: 1,
+        kind: "api-key",
+        secret: "mistral-good",
+        source: "manual",
+        verifiedFingerprint: fingerprintCredential({ kind: "api-key", secret: "mistral-good" })
+    }));
+    store.set(vendorCredentialName("protocom"), JSON.stringify({
+        version: 1,
+        kind: "api-key-groups",
+        secret: { aggregate: "agg-key", codex: "codex-key" },
+        source: "manual",
+        groupStates: {
+            aggregate: {
+                configured: true,
+                verified: true,
+                verifiedFingerprint: fingerprintCredential({ kind: "api-key", secret: "agg-key" })
+            },
+            codex: {
+                configured: true,
+                verified: false
+            }
+        }
+    }));
+    const modelRuntimeStub = {
+        listModelSettings: () => [
+            { provider: "mistral-subscription", vendorId: "mistral", groupKey: "mistral" },
+            { provider: "codex-subscription", vendorId: "chatgpt", groupKey: "codex" },
+            { provider: "protocom-aggregate", vendorId: "protocom", groupKey: "aggregate" },
+            { provider: "protocom-codex", vendorId: "protocom", groupKey: "codex" }
+        ],
+        saveModelSettings: async () => ({ provider: "mistral-subscription", vendorId: "mistral", groupKey: "mistral" }),
+        resetModelSettings: async () => ({ provider: "protocom-codex", vendorId: "protocom", groupKey: "codex" })
+    };
+    const modelHandler = createHandler(ctx, scope, modelRuntimeStub);
+    const listedModels = await modelHandler("models/list", {});
+    assert.equal(listedModels.ok, true);
+    assert.deepEqual(
+        listedModels.value.providers.map((entry) => [entry.provider, entry.verified]),
+        [
+            ["mistral-subscription", true],
+            ["codex-subscription", false],
+            ["protocom-aggregate", true],
+            ["protocom-codex", false]
+        ],
+        "models/list must attach accurate per-vendor and per-group verified flags"
+    );
+    const savedModel = await modelHandler("models/save", { provider: "mistral-subscription" });
+    assert.equal(savedModel.value.provider.verified, true);
+    const resetModel = await modelHandler("models/reset", { provider: "protocom-codex" });
+    assert.equal(resetModel.value.provider.verified, false);
 
     // The provider runtime asks for a token per request; a stale manual record
     // is refreshed once and persisted, a fresh one is reused untouched, and an

@@ -9,19 +9,31 @@ export const SUBSCRIPTION_VENDORS = Object.freeze(
 
 export const SUBSCRIPTION_VENDOR_MAP = new Map(SUBSCRIPTION_VENDORS.map((vendor) => [vendor.id, vendor]));
 
+const VENDOR_ALIASES = Object.freeze({
+    gemini: "google",
+    antigravity: "google"
+});
+
+export function canonicalVendorId(id) {
+    if (typeof id !== "string") return id;
+    return VENDOR_ALIASES[id] ?? id;
+}
+
 export function subscriptionVendor(id) {
-    return SUBSCRIPTION_VENDOR_MAP.get(id);
+    return SUBSCRIPTION_VENDOR_MAP.get(canonicalVendorId(id));
 }
 
 export function requireSubscriptionVendor(value) {
-    if (typeof value !== "string" || !SUBSCRIPTION_VENDOR_MAP.has(value)) {
+    const id = canonicalVendorId(value);
+    if (typeof id !== "string" || !SUBSCRIPTION_VENDOR_MAP.has(id)) {
         throw new Error("unknown subscription vendor");
     }
-    return SUBSCRIPTION_VENDOR_MAP.get(value);
+    return SUBSCRIPTION_VENDOR_MAP.get(id);
 }
 
 export function optionalSubscriptionVendor(value) {
-    return typeof value === "string" ? SUBSCRIPTION_VENDOR_MAP.get(value) : undefined;
+    const id = canonicalVendorId(value);
+    return typeof id === "string" ? SUBSCRIPTION_VENDOR_MAP.get(id) : undefined;
 }
 
 export function vendorSupports(vendor, method) {

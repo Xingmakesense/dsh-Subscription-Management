@@ -26,9 +26,8 @@ export class SubscriptionCredentialError extends Error {
 }
 
 export function vendorCredentialName(vendor) {
-    const id = typeof vendor === "string" ? vendor : vendor?.id;
-    requireSubscriptionVendor(id);
-    return `${SUBSCRIPTION_CREDENTIAL_PREFIX}_${id.toUpperCase()}`;
+    const resolved = requireSubscriptionVendor(typeof vendor === "string" ? vendor : vendor?.id);
+    return `${SUBSCRIPTION_CREDENTIAL_PREFIX}_${resolved.id.toUpperCase()}`;
 }
 
 function apiConfigCredentialName(vendor) {
@@ -112,10 +111,27 @@ export function normalizeStoredRecord(vendor, value) {
     return { version: 1, kind: "legacy", secret: String(value), source: "manual", needsReconnect: true };
 }
 
+const LEGACY_GOOGLE_CREDENTIAL_NAMES = Object.freeze([
+    `${SUBSCRIPTION_CREDENTIAL_PREFIX}_ANTIGRAVITY`,
+    `${SUBSCRIPTION_CREDENTIAL_PREFIX}_GEMINI`
+]);
+
 async function readStoredRecord(scope, vendor) {
     const ref = await credentialRefFor(vendorCredentialName(vendor));
     const hit = await scope.credentials.resolve(ref);
-    return normalizeStoredRecord(vendor, hit?.value);
+    if (hit?.value !== undefined && hit.value !== "") {
+        return normalizeStoredRecord(vendor, hit.value);
+    }
+    if (vendor?.id === "google") {
+        for (const legacyName of LEGACY_GOOGLE_CREDENTIAL_NAMES) {
+            const legacyRef = await credentialRefFor(legacyName);
+            const legacyHit = await scope.credentials.resolve(legacyRef);
+            if (legacyHit?.value !== undefined && legacyHit.value !== "") {
+                return normalizeStoredRecord(vendor, legacyHit.value);
+            }
+        }
+    }
+    return undefined;
 }
 
 async function writeStoredRecord(scope, vendor, record) {
@@ -134,6 +150,12 @@ export async function writeVendorCredential(scope, vendor, record) {
 export async function clearVendorCredential(scope, vendor) {
     const ref = await credentialRefFor(vendorCredentialName(vendor));
     await scope.credentials.unset(ref);
+    if (vendor?.id === "google") {
+        for (const legacyName of LEGACY_GOOGLE_CREDENTIAL_NAMES) {
+            const legacyRef = await credentialRefFor(legacyName);
+            await scope.credentials.unset(legacyRef);
+        }
+    }
     await clearLastVerifiedVendor(scope, vendor);
 }
 
@@ -170,6 +192,12 @@ export function cliCredentialCandidates(vendor, env = process.env, home = homedi
             return nonEmpty(env.CLAUDE_CONFIG_DIR)
                 ? [join(env.CLAUDE_CONFIG_DIR, ".credentials.json"), join(home, ".claude", ".credentials.json")]
                 : [join(home, ".claude", ".credentials.json")];
+        case "google":
+            return [
+                nonEmpty(env.ANTIGRAVITY_TOKEN_FILE)
+                    ?? join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+                nonEmpty(env.GEMINI_OAUTH_CREDS_PATH) ?? join(home, ".gemini", "oauth_creds.json")
+            ];
         case "gemini":
             return [nonEmpty(env.GEMINI_OAUTH_CREDS_PATH) ?? join(home, ".gemini", "oauth_creds.json")];
         case "kilo":
@@ -223,7 +251,35 @@ export function parseCliCredential(vendor, document, path = "") {
             })
         };
     }
-    if (kind === "gemini") {
+    if (kind === "google") {
+        const nested = document.token;
+        const hasNestedToken = nested !== null && typeof nested === "object" && !Array.isArray(nested);
+        const source = hasNestedToken ? nested : document;
+        const isGemini = !hasNestedToken
+            && !nonEmpty(document.auth_method)
+            && (source.expiry_date !== undefined
+                || nonEmpty(document.project_id) !== undefined
+                || nonEmpty(document.cloudaicompanionProject) !== undefined
+                || path.endsWith("oauth_creds.json"));
+        const channel = isGemini ? "gemini" : "antigravity";
+        return {
+            version: 1,
+            kind: "oauth",
+            source: "cli",
+            path,
+            secret: oauthSecret({
+                access: source.access_token ?? source.accessToken,
+                refresh: source.refresh_token ?? source.refreshToken ?? document.refresh_token,
+                expires: source.expiry_date ?? source.expiry ?? source.expiresAt ?? document.expiry,
+                ...(nonEmpty(document.auth_method) ? { authMethod: nonEmpty(document.auth_method) } : {}),
+                ...(nonEmpty(document.project_id ?? document.cloudaicompanionProject)
+                    ? { projectId: nonEmpty(document.project_id ?? document.cloudaicompanionProject) }
+                    : {}),
+                channel
+            })
+        };
+    }
+        if (kind === "gemini") {
         return {
             version: 1,
             kind: "oauth",
@@ -388,9 +444,9 @@ export function credentialFromInput(vendor, kind, input) {
                 parsed = JSON.parse(text);
             } catch {
                 if (vendor.id === "kiro") throw new SubscriptionCredentialError("Kiro 需要包含 profileArn 的 OAuth JSON");
-                if (vendor.id === "antigravity" && /^1\//u.test(text)) {
+                if ((vendor.id === "google" || vendor.id === "antigravity") && /^1\//u.test(text)) {
                     throw new SubscriptionCredentialError(
-                        "Antigravity 的裸 refresh token 无法单独使用；请粘贴 agy 的完整 token JSON（含 access_token），或先用 agy 登录后导入文件");
+                        "Google / Antigravity 的裸 refresh token 无法单独使用；请粘贴完整 token JSON（含 access_token），或先用 agy / gemini 登录后导入文件");
                 }
                 parsed = { access_token: text };
             }
@@ -425,6 +481,24 @@ export function credentialFromInput(vendor, kind, input) {
                 expires: parsed?.expiresAt ?? parsed?.expiry_date,
                 profileArn: nonEmpty(parsed?.profileArn),
                 authMethod: nonEmpty(parsed?.authMethod)
+            }) };
+        }
+        if (vendor.id === "google") {
+            const nested = parsed?.token;
+            const hasNestedToken = nested !== null && typeof nested === "object" && !Array.isArray(nested);
+            const source = hasNestedToken ? nested : parsed;
+            const projectId = nonEmpty(parsed?.project_id ?? parsed?.cloudaicompanionProject);
+            const authMethod = nonEmpty(parsed?.auth_method);
+            const isGemini = !hasNestedToken
+                && authMethod === undefined
+                && (source?.expiry_date !== undefined || projectId !== undefined);
+            return { kind: "oauth", secret: oauthSecret({
+                access: source?.access_token ?? source?.accessToken,
+                refresh: source?.refresh_token ?? source?.refreshToken ?? parsed?.refresh_token,
+                expires: source?.expiry_date ?? source?.expiry ?? source?.expiresAt ?? parsed?.expiry,
+                ...(authMethod ? { authMethod } : {}),
+                ...(projectId ? { projectId } : {}),
+                channel: isGemini ? "gemini" : "antigravity"
             }) };
         }
         if (vendor.id === "antigravity") {

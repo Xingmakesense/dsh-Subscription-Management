@@ -1,6 +1,6 @@
 {
   "name": "dsh-subscription-management",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "dsh-Subscription-Management：多厂商订阅认证、严格按提供商匹配的额度卡片，Claude/ChatGPT/Mistral Vibe 直连原生 provider，以及 DeepSeek 余额/今日用量。",
   "type": "module",
   "main": "host.js",

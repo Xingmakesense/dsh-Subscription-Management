@@ -393,6 +393,18 @@ async function fetchGemini(vendor, credential, context) {
     return parseGeminiUsage(payload, { ...context, plan: metadata.plan });
 }
 
+async function fetchGoogle(vendor, credential, context) {
+    requireKinds(vendor, credential, ["oauth"]);
+    const primary = credential.secret?.channel === "gemini" ? fetchGemini : fetchAntigravity;
+    const secondary = primary === fetchGemini ? fetchAntigravity : fetchGemini;
+    try {
+        return await primary(vendor, credential, context);
+    } catch (error) {
+        if (error instanceof SubscriptionUsageError && error.code === "AUTH") throw error;
+        return await secondary(vendor, credential, context);
+    }
+}
+
 async function fetchClinePass(vendor) {
     throw fail(vendor, "UNSUPPORTED", "ClinePass 没有已确认的订阅额度或只读验证端点");
 }
@@ -409,8 +421,7 @@ const FETCHERS = {
     cerebras: fetchCerebras,
     minimax: fetchMiniMax,
     trae: fetchTrae,
-    gemini: fetchGemini,
-    antigravity: fetchAntigravity,
+    google: fetchGoogle,
     mistral: fetchMistral,
     clinepass: fetchClinePass
 };
