@@ -51,6 +51,17 @@ function deepseekLedgerPath() {
 }
 
 const ledgerCache = new Map();
+const MAX_LEDGER_CACHE = 8;
+
+function setLedgerCache(path, ledger) {
+    if (ledgerCache.has(path)) ledgerCache.delete(path);
+    ledgerCache.set(path, ledger);
+    while (ledgerCache.size > MAX_LEDGER_CACHE) {
+        const oldest = ledgerCache.keys().next().value;
+        if (oldest === undefined) break;
+        ledgerCache.delete(oldest);
+    }
+}
 
 function readDeepseekLedger(path) {
     const cached = ledgerCache.get(path);
@@ -58,7 +69,7 @@ function readDeepseekLedger(path) {
     try {
         const parsed = JSON.parse(readFileSync(path, "utf8"));
         if (parsed !== null && typeof parsed === "object") {
-            ledgerCache.set(path, parsed);
+            setLedgerCache(path, parsed);
             return parsed;
         }
     } catch {
@@ -69,7 +80,7 @@ function readDeepseekLedger(path) {
 
 function writeDeepseekLedger(path, ledger) {
     try {
-        ledgerCache.set(path, ledger);
+        setLedgerCache(path, ledger);
         mkdirSync(dirname(path), { recursive: true });
         const tmp = `${path}.tmp`;
         writeFileSync(tmp, JSON.stringify(ledger), "utf8");

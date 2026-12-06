@@ -549,7 +549,7 @@
                 const group = vendor.groups?.find((entry) => entry.id === summary?.group)
                     ?? vendor.groups?.find((entry) => entry.id === account?.group);
                 const plan = usage?.plan ?? account?.plan ?? group?.plan ?? vendor.plan;
-                const loginUrl = safeVendorLoginUrl(flow?.signInUrl ?? flow?.deviceCode?.verificationUri, vendor);
+                const loginUrl = safeVendorLoginUrl(flow?.deviceCode?.verificationUri, vendor);
                 const isFlow = flow?.vendor === vendor.id && !TERMINAL_AUTH_PHASES.has(flow.phase);
                 const isBrowserLogin = vendor.id === "mistral";
                 const actions = [];

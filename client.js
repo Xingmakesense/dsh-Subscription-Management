@@ -669,27 +669,17 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const hasProvider = typeof provider === "string" && provider.trim().length > 0;
             if (!hasModel && !hasProvider) return undefined;
 
-            let providerMeta;
-            const inlineUrl = selection.baseURL ?? selection.baseUrl;
-            const inlineName = selection.providerName ?? selection.displayName;
-            if (typeof inlineUrl === "string" || typeof inlineName === "string") {
-                providerMeta = {
-                    ...(typeof inlineUrl === "string" ? { baseURL: inlineUrl } : {}),
-                    ...(typeof inlineName === "string" ? { displayName: inlineName } : {})
-                };
-            } else if (hasProvider && Array.isArray(groups)) {
-                const group = groups.find((entry) => entry?.id === provider);
-                if (group !== null && typeof group === "object") {
-                    const groupUrl = group.baseURL ?? group.baseUrl;
-                    const groupName = group.displayName ?? group.name;
-                    if (typeof groupUrl === "string" || typeof groupName === "string") {
-                        providerMeta = {
-                            ...(typeof groupUrl === "string" ? { baseURL: groupUrl } : {}),
-                            ...(typeof groupName === "string" ? { displayName: groupName } : {})
-                        };
-                    }
+            const group = hasProvider && Array.isArray(groups)
+                ? groups.find((entry) => entry?.id === provider)
+                : undefined;
+            const resolvedUrl = selection.baseURL ?? selection.baseUrl ?? group?.baseURL ?? group?.baseUrl;
+            const resolvedName = selection.providerName ?? selection.displayName ?? group?.displayName ?? group?.name;
+            const providerMeta = typeof resolvedUrl === "string" || typeof resolvedName === "string"
+                ? {
+                    ...(typeof resolvedUrl === "string" ? { baseURL: resolvedUrl } : {}),
+                    ...(typeof resolvedName === "string" ? { displayName: resolvedName } : {})
                 }
-            }
+                : undefined;
 
             return {
                 ...(hasProvider ? { provider: provider.trim() } : {}),
@@ -698,19 +688,51 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             };
         }
 
-        /** Current session's model selection, merging session store and modelDirectories snapshot. */
-        function activeModelSelection(state, directorySnapshot) {
+        function rawSessionSelection(state) {
             const sessionId = activeSessionIdOf(state);
             const session = sessionId === undefined ? undefined : state?.byId?.[sessionId];
             const values = sessionId === undefined ? undefined : state?.projectionsBySession?.[sessionId]?.values;
-            const rawSession = unwrapRawSelection(
+            return unwrapRawSelection(
                 values?.modelSelection
                 ?? session?.modelSelection
                 ?? state?.modelSelection
                 ?? state?.defaultModelSelection
             );
+        }
+
+        /** Lightweight primitive selector for `useSessions` (avoids JSON serialization per render). */
+        function activeModelKey(state) {
+            const parsed = normalizeSelectionObject(rawSessionSelection(state));
+            if (parsed === undefined) return "";
+            return `${parsed.provider ?? ""}\0${parsed.model ?? ""}`;
+        }
+
+        /** Combine lightweight session key with `modelDirectories` snapshot and group metadata. */
+        function resolveCardModel(sessionModelKey, directorySnapshot) {
             const groups = Array.isArray(directorySnapshot?.groups) ? directorySnapshot.groups : undefined;
-            const fromSession = normalizeSelectionObject(rawSession, groups);
+            const fromDirectory = normalizeSelectionObject(unwrapRawSelection(directorySnapshot?.current), groups);
+            let fromSession;
+            if (typeof sessionModelKey === "string" && sessionModelKey.length > 0) {
+                const sep = sessionModelKey.indexOf("\0");
+                const provider = sep >= 0 ? sessionModelKey.slice(0, sep) : "";
+                const model = sep >= 0 ? sessionModelKey.slice(sep + 1) : sessionModelKey;
+                fromSession = normalizeSelectionObject({
+                    ...(provider.length > 0 ? { provider } : {}),
+                    ...(model.length > 0 ? { model } : {})
+                }, groups);
+            }
+            if (fromDirectory?.provider !== undefined) {
+                return fromSession?.provider !== undefined && fromSession.provider === fromDirectory.provider
+                    ? { ...fromDirectory, ...fromSession, providerMeta: fromSession.providerMeta ?? fromDirectory.providerMeta }
+                    : fromDirectory;
+            }
+            return fromSession;
+        }
+
+        /** Current session's model selection, merging session store and modelDirectories snapshot. */
+        function activeModelSelection(state, directorySnapshot) {
+            const groups = Array.isArray(directorySnapshot?.groups) ? directorySnapshot.groups : undefined;
+            const fromSession = normalizeSelectionObject(rawSessionSelection(state), groups);
             const fromDirectory = normalizeSelectionObject(unwrapRawSelection(directorySnapshot?.current), groups);
             if (fromDirectory?.provider !== undefined) {
                 return fromSession?.provider !== undefined && fromSession.provider === fromDirectory.provider
@@ -1320,7 +1342,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const slots = quotaSlots(kimiState?.usage);
             const data = deepState?.data;
             const deepCurrency = data?.currency ?? DEEPSEEK_FALLBACK_CURRENCY;
-            const vendor = SUBSCRIPTION_VENDORS.find((item) => item.id === kimiState?.vendor);
+            const vendor = VENDOR_BY_ID.get(kimiState?.vendor);
             const vendorName = subscriptionVendorName(kimiState?.vendor);
             const balanceText = formatCurrencyAmount(data?.totalBalance, deepCurrency) ?? "—";
             const todayText = formatCurrencyAmount(
@@ -1739,21 +1761,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 }
             }, [modelDirectories, activeSessionId]);
             const directorySnapshot = useDirectorySnapshot(directory);
-            const sessionSelection = sessionsHook((state) => {
-                const selection = activeModelSelection(state, directorySnapshot);
-                if (selection === undefined) return "";
-                return JSON.stringify(selection);
-            });
-            const resolvedSelection = react.useMemo(() => {
-                if (typeof sessionSelection === "string" && sessionSelection.length > 0) {
-                    try {
-                        return JSON.parse(sessionSelection);
-                    } catch {
-                        // fall through to directory snapshot
-                    }
-                }
-                return activeModelSelection(undefined, directorySnapshot);
-            }, [sessionSelection, directorySnapshot]);
+            const sessionModelKey = sessionsHook(activeModelKey);
+            const resolvedSelection = react.useMemo(
+                () => resolveCardModel(sessionModelKey, directorySnapshot),
+                [sessionModelKey, directorySnapshot]
+            );
             const modelProvider = resolvedSelection?.provider;
             const modelMeta = resolvedSelection?.providerMeta;
             const modelLabel = [resolvedSelection?.provider, resolvedSelection?.model]
@@ -1763,7 +1775,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const modelVendorRef = react.useRef(undefined);
             modelVendorRef.current = modelVendor;
 
-            const syncConfiguredVendors = react.useCallback(() => {
+            const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
                     .then(unwrapKimiRpc)
@@ -1776,7 +1788,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         setConfiguredVendors(activeList);
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
-                                refreshKimi(false, vendor, { primary: false });
+                                refreshKimi(force, vendor, { primary: false });
                             }
                         }
                     })
@@ -1800,19 +1812,18 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const onAuth = () => {
                     // The settings page announces a finished verification; the
                     // freshly verified vendor becomes the one the card shows and
-                    // its usage is read immediately instead of after the next tick.
+                    // its usage is read once instead of firing duplicate RPCs.
                     initialRequested.current = true;
-                    const active = modelVendorRef.current ?? readActiveVendor();
-                    if (active !== undefined) {
-                        preferredVendor.current = active;
-                        refreshKimi(true, active);
-                    }
-                    syncConfiguredVendors();
-                    refreshAll();
+                    lastRefreshAt.current = Date.now();
+                    const active = modelVendorRef.current ?? readActiveVendor() ?? preferredVendor.current;
+                    preferredVendor.current = active;
+                    refreshKimi(true, active);
+                    refreshDeep(true);
+                    syncConfiguredVendors(true);
                 };
                 window.addEventListener(KIMI_AUTH_EVENT, onAuth);
                 return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [refreshAll, syncConfiguredVendors, refreshKimi]);
+            }, [syncConfiguredVendors, refreshKimi, refreshDeep]);
             react.useEffect(() => {
                 initialRequested.current = false;
                 syncConfiguredVendors();
@@ -2460,7 +2471,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const group = vendor.groups?.find((entry) => entry.id === summary?.group)
                     ?? vendor.groups?.find((entry) => entry.id === account?.group);
                 const plan = usage?.plan ?? account?.plan ?? group?.plan ?? vendor.plan;
-                const loginUrl = safeVendorLoginUrl(flow?.signInUrl ?? flow?.deviceCode?.verificationUri, vendor);
+                const loginUrl = safeVendorLoginUrl(flow?.deviceCode?.verificationUri, vendor);
                 const isFlow = flow?.vendor === vendor.id && !TERMINAL_AUTH_PHASES.has(flow.phase);
                 const isBrowserLogin = vendor.id === "mistral";
                 const actions = [];

@@ -7,6 +7,7 @@ import {
     shouldInjectCallSource,
     vibeRemaining
 } from "./host/provider-runtime/mistral-gating.js";
+import { discoverMistralModels } from "./host/provider-runtime/mistral-subscription.js";
 import { vendorCredentialName } from "./host/subscriptions/credentials.js";
 
 const writes = [];
@@ -497,6 +498,22 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.equal(budgetCalls, 2);
     assert.equal(mistralRequests[2].body.metadata, undefined, "pure Studio API key must not be hijacked into Vibe pool");
     assert.equal(modelsCalls, 1, "model listing must stay cached until invalidated");
+
+    // Verify zai-glm-5-3 efforts align with Vibe model schema and discoverMistralModels enforces origin fence.
+    const glmModel = await adapterEntry.adapter.resolveModel("mistral-subscription", "zai-glm-5-3");
+    assert.deepEqual(glmModel.reasoning.efforts.map((entry) => entry.id), ["low", "high", "max"]);
+    await assert.rejects(
+        () => discoverMistralModels({ provider: "mistral-subscription", baseURL: "https://evil.example/v1" }, undefined, {
+            baseURL: () => "https://api.mistral.ai",
+            resolveApiKey: async () => "vibe-key"
+        }),
+        /differs from the configured baseURL/
+    );
+    const discovered = await discoverMistralModels({ provider: "mistral-subscription" }, undefined, {
+        baseURL: () => "https://api.mistral.ai",
+        resolveApiKey: async () => "vibe-key"
+    });
+    assert.deepEqual(discovered.map((m) => m.id), ["mistral-large-4"]);
 }
 
 console.log("provider runtime checks passed");

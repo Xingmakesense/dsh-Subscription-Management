@@ -28,7 +28,7 @@ import {
     translateMessages,
     translateResponses
 } from "./protocom-api.js";
-import { postSubscriptionStream } from "./subscription-transport.js";
+import { NO_RETRY_POLICY, postSubscriptionStream } from "./subscription-transport.js";
 
 /** Claude Code stamps this exact prefix; the consumer OAuth grant is scoped to it. */
 export const CLAUDE_SYSTEM_PREFIX = "You are Claude Code, Anthropic's official CLI for Claude.";
@@ -153,6 +153,10 @@ export function claudeSystemBlocks(serializedSystem) {
 
 /** Claude subscription transport: Messages wire with a consumer OAuth token. */
 export class ClaudeSubscriptionAdapter extends ProtocomAdapter {
+    providerRetryPolicy() {
+        return NO_RETRY_POLICY;
+    }
+
     /**
      * The consumer API has no dependable model listing for an OAuth grant (the
      * CLI ships its own table), so the catalog above is the model menu and no
@@ -198,6 +202,10 @@ export class ClaudeSubscriptionAdapter extends ProtocomAdapter {
  * account header and the Codex-only request flags.
  */
 export class CodexSubscriptionAdapter extends ProtocomAdapter {
+    providerRetryPolicy() {
+        return NO_RETRY_POLICY;
+    }
+
     /** The consumer backend has no `/v1/models`; `registry` is authoritative. */
     async upstreamModels() {
         return [];

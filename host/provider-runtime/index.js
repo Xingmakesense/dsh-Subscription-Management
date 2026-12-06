@@ -15,8 +15,9 @@ import { subscriptionVendor, vendorAllowsAutoModelSetup } from "../subscriptions
 import { resolveVendorCredential, writeVendorCredential } from "../subscriptions/credentials.js";
 import { ensureFreshOAuth } from "../subscriptions/usage.js";
 import { OAUTH_ADAPTERS, OAUTH_FAMILIES } from "./subscription-oauth.js";
+import { NO_RETRY_POLICY } from "./subscription-transport.js";
 import { clearMistralEntitlementCache } from "./mistral-gating.js";
-import { MISTRAL_SUBSCRIPTION, MistralSubscriptionAdapter } from "./mistral-subscription.js";
+import { MISTRAL_SUBSCRIPTION, MistralSubscriptionAdapter, discoverMistralModels } from "./mistral-subscription.js";
 
 const SETTINGS_NS = "dsh-subscription-management";
 const FAMILY_VENDORS = Object.freeze({
@@ -41,14 +42,7 @@ export const ALL_FAMILIES = Object.freeze([...FAMILIES, ...OAUTH_FAMILIES, MISTR
 /** Keep the author's wire adapter but disable retries on these routes. */
 class SubscriptionAdapter extends ProtocomAdapter {
     providerRetryPolicy() {
-        return {
-            mode: "normal",
-            maxRetries: 0,
-            initialDelayMs: 500,
-            maxDelayMs: 500,
-            jitterRatio: 0,
-            retryableCodes: []
-        };
+        return NO_RETRY_POLICY;
     }
 }
 
@@ -407,22 +401,17 @@ export function installProviderRuntime(ctx, readConfig) {
         const discovery = ctx.llm.registerModelDiscovery(SETTINGS_NS, async (request, signal) => {
             const state = states.get(familyForRequest(request, FAMILIES[0]).ns);
             if (state.family.listingIsMembership === false) return registryDiscovery(state.family);
-            if (state.family.ns === MISTRAL_SUBSCRIPTION.ns && !request?.apiKey && !request?.baseURL) {
-                const rows = await state.adapter.upstreamModels({ key: "mistral" }, signal);
-                return rows.map((model) => ({
-                    id: model.id,
-                    ...(model.displayName === undefined ? {} : { name: model.displayName }),
-                    ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
-                    ...(model.vision === true ? { inputModalities: ["text", "image"] } : {})
-                }));
-            }
-            return discoverModels(request, signal, {
+            const hooks = {
                 baseURL: () => state.options().baseURL,
                 resolveApiKey: async (provider) => {
                     const key = state.family.groupOf(provider);
                     return key === undefined ? undefined : secrets.get(state.family.ns)?.get(key);
                 }
-            });
+            };
+            if (state.family.ns === MISTRAL_SUBSCRIPTION.ns) {
+                return discoverMistralModels(request, signal, hooks);
+            }
+            return discoverModels(request, signal, hooks);
         });
         const offVolatile = ctx.on("loader/volatile-update", () => {
             invalidateModels();

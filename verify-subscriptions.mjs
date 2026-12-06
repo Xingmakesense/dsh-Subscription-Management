@@ -593,7 +593,8 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(started.ok, true);
     assert.equal(started.value.phase, "waiting_browser");
     assert.equal(started.value.vendor, "mistral");
-    assert.ok(started.value.signInUrl.startsWith("https://console.mistral.ai/"));
+    assert.ok(started.value.deviceCode.verificationUri.startsWith("https://console.mistral.ai/"));
+    assert.equal("signInUrl" in started.value, false, "login DTO matches Kimi deviceCode.verificationUri contract");
 
     const pending = await mistralHandler("auth/login/poll", { vendor: "mistral", id: started.value.id });
     assert.equal(pending.value.phase, "waiting_browser");

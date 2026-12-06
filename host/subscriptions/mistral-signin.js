@@ -32,7 +32,6 @@ function publicFlow(flow) {
         id: flow.id,
         vendor: "mistral",
         phase: flow.phase,
-        signInUrl: flow.signInUrl,
         deviceCode: {
             verificationUri: flow.signInUrl
         },
@@ -184,5 +183,3 @@ export function cancelMistralLogin(id) {
     }
     return terminalFlow(id, "cancelled");
 }
-
-export const mistralSignInTest = Object.freeze({ publicFlow, safeMistralUrl });

@@ -38,7 +38,7 @@ function cliRelogin(vendor) {
     return fail(vendor, "AUTH", `${vendorName(vendor)} CLI OAuth 凭据已过期，请重新运行 ${command}；不会刷新或改写 CLI 凭据文件`);
 }
 
-export async function refreshOAuth(vendor, credential, context) {
+async function refreshOAuth(vendor, credential, context) {
     if (credential.source === "cli") throw cliRelogin(vendor);
     if (credential.source !== "manual") {
         throw fail(vendor, "AUTH", `${vendorName(vendor)} OAuth 凭据不归本模块所有，请重新连接`);
@@ -134,7 +134,7 @@ export async function refreshOAuth(vendor, credential, context) {
     return next;
 }
 
-export async function prepareOAuth(vendor, credential, context, force) {
+async function prepareOAuth(vendor, credential, context, force) {
     requireKinds(vendor, credential, ["oauth"]);
     const expires = number(credential.secret.expires);
     if (force || (expires !== undefined && expires <= context.now + REFRESH_LEEWAY_MS)) {

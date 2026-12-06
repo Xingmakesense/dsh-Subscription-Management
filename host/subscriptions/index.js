@@ -22,7 +22,7 @@ import {
     withVendorLock,
     writeVendorCredential
 } from "./credentials.js";
-import { fetchSubscriptionUsage, SubscriptionUsageError } from "./usage.js";
+import { fetchSubscriptionUsage } from "./usage.js";
 import { startKimiLogin, pollKimiLogin, cancelKimiLogin } from "./kimi-oauth.js";
 import { startMistralLogin, pollMistralLogin, cancelMistralLogin } from "./mistral-signin.js";
 
@@ -353,10 +353,7 @@ export function createSubscriptionHandler(scope, runtime) {
             }
             return badRequest("unknown subscription endpoint");
         } catch (error) {
-            const message = error instanceof SubscriptionUsageError || error?.code === "AUTH"
-                ? safeError(error)
-                : safeError(error);
-            return badRequest(message);
+            return badRequest(safeError(error));
         }
     };
 }

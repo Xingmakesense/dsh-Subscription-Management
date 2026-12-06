@@ -115,7 +115,7 @@
             const slots = quotaSlots(kimiState?.usage);
             const data = deepState?.data;
             const deepCurrency = data?.currency ?? DEEPSEEK_FALLBACK_CURRENCY;
-            const vendor = SUBSCRIPTION_VENDORS.find((item) => item.id === kimiState?.vendor);
+            const vendor = VENDOR_BY_ID.get(kimiState?.vendor);
             const vendorName = subscriptionVendorName(kimiState?.vendor);
             const balanceText = formatCurrencyAmount(data?.totalBalance, deepCurrency) ?? "—";
             const todayText = formatCurrencyAmount(
@@ -534,21 +534,11 @@
                 }
             }, [modelDirectories, activeSessionId]);
             const directorySnapshot = useDirectorySnapshot(directory);
-            const sessionSelection = sessionsHook((state) => {
-                const selection = activeModelSelection(state, directorySnapshot);
-                if (selection === undefined) return "";
-                return JSON.stringify(selection);
-            });
-            const resolvedSelection = react.useMemo(() => {
-                if (typeof sessionSelection === "string" && sessionSelection.length > 0) {
-                    try {
-                        return JSON.parse(sessionSelection);
-                    } catch {
-                        // fall through to directory snapshot
-                    }
-                }
-                return activeModelSelection(undefined, directorySnapshot);
-            }, [sessionSelection, directorySnapshot]);
+            const sessionModelKey = sessionsHook(activeModelKey);
+            const resolvedSelection = react.useMemo(
+                () => resolveCardModel(sessionModelKey, directorySnapshot),
+                [sessionModelKey, directorySnapshot]
+            );
             const modelProvider = resolvedSelection?.provider;
             const modelMeta = resolvedSelection?.providerMeta;
             const modelLabel = [resolvedSelection?.provider, resolvedSelection?.model]
@@ -558,7 +548,7 @@
             const modelVendorRef = react.useRef(undefined);
             modelVendorRef.current = modelVendor;
 
-            const syncConfiguredVendors = react.useCallback(() => {
+            const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
                     .then(unwrapKimiRpc)
@@ -571,7 +561,7 @@
                         setConfiguredVendors(activeList);
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
-                                refreshKimi(false, vendor, { primary: false });
+                                refreshKimi(force, vendor, { primary: false });
                             }
                         }
                     })
@@ -595,19 +585,18 @@
                 const onAuth = () => {
                     // The settings page announces a finished verification; the
                     // freshly verified vendor becomes the one the card shows and
-                    // its usage is read immediately instead of after the next tick.
+                    // its usage is read once instead of firing duplicate RPCs.
                     initialRequested.current = true;
-                    const active = modelVendorRef.current ?? readActiveVendor();
-                    if (active !== undefined) {
-                        preferredVendor.current = active;
-                        refreshKimi(true, active);
-                    }
-                    syncConfiguredVendors();
-                    refreshAll();
+                    lastRefreshAt.current = Date.now();
+                    const active = modelVendorRef.current ?? readActiveVendor() ?? preferredVendor.current;
+                    preferredVendor.current = active;
+                    refreshKimi(true, active);
+                    refreshDeep(true);
+                    syncConfiguredVendors(true);
                 };
                 window.addEventListener(KIMI_AUTH_EVENT, onAuth);
                 return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [refreshAll, syncConfiguredVendors, refreshKimi]);
+            }, [syncConfiguredVendors, refreshKimi, refreshDeep]);
             react.useEffect(() => {
                 initialRequested.current = false;
                 syncConfiguredVendors();

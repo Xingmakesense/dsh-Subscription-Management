@@ -17,7 +17,7 @@ export const ENTITLEMENT = Object.freeze({
 });
 
 export const MISTRAL_CALL_SOURCE = "vibe_code";
-export const MISTRAL_ENTITLEMENT_TTL_MS = 10 * 60 * 1000;
+const MISTRAL_ENTITLEMENT_TTL_MS = 10 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 16;
 const BUDGET_PROBE_TIMEOUT_MS = 8_000;
 

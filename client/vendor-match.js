@@ -157,27 +157,17 @@
             const hasProvider = typeof provider === "string" && provider.trim().length > 0;
             if (!hasModel && !hasProvider) return undefined;
 
-            let providerMeta;
-            const inlineUrl = selection.baseURL ?? selection.baseUrl;
-            const inlineName = selection.providerName ?? selection.displayName;
-            if (typeof inlineUrl === "string" || typeof inlineName === "string") {
-                providerMeta = {
-                    ...(typeof inlineUrl === "string" ? { baseURL: inlineUrl } : {}),
-                    ...(typeof inlineName === "string" ? { displayName: inlineName } : {})
-                };
-            } else if (hasProvider && Array.isArray(groups)) {
-                const group = groups.find((entry) => entry?.id === provider);
-                if (group !== null && typeof group === "object") {
-                    const groupUrl = group.baseURL ?? group.baseUrl;
-                    const groupName = group.displayName ?? group.name;
-                    if (typeof groupUrl === "string" || typeof groupName === "string") {
-                        providerMeta = {
-                            ...(typeof groupUrl === "string" ? { baseURL: groupUrl } : {}),
-                            ...(typeof groupName === "string" ? { displayName: groupName } : {})
-                        };
-                    }
+            const group = hasProvider && Array.isArray(groups)
+                ? groups.find((entry) => entry?.id === provider)
+                : undefined;
+            const resolvedUrl = selection.baseURL ?? selection.baseUrl ?? group?.baseURL ?? group?.baseUrl;
+            const resolvedName = selection.providerName ?? selection.displayName ?? group?.displayName ?? group?.name;
+            const providerMeta = typeof resolvedUrl === "string" || typeof resolvedName === "string"
+                ? {
+                    ...(typeof resolvedUrl === "string" ? { baseURL: resolvedUrl } : {}),
+                    ...(typeof resolvedName === "string" ? { displayName: resolvedName } : {})
                 }
-            }
+                : undefined;
 
             return {
                 ...(hasProvider ? { provider: provider.trim() } : {}),
@@ -186,19 +176,51 @@
             };
         }
 
-        /** Current session's model selection, merging session store and modelDirectories snapshot. */
-        function activeModelSelection(state, directorySnapshot) {
+        function rawSessionSelection(state) {
             const sessionId = activeSessionIdOf(state);
             const session = sessionId === undefined ? undefined : state?.byId?.[sessionId];
             const values = sessionId === undefined ? undefined : state?.projectionsBySession?.[sessionId]?.values;
-            const rawSession = unwrapRawSelection(
+            return unwrapRawSelection(
                 values?.modelSelection
                 ?? session?.modelSelection
                 ?? state?.modelSelection
                 ?? state?.defaultModelSelection
             );
+        }
+
+        /** Lightweight primitive selector for `useSessions` (avoids JSON serialization per render). */
+        function activeModelKey(state) {
+            const parsed = normalizeSelectionObject(rawSessionSelection(state));
+            if (parsed === undefined) return "";
+            return `${parsed.provider ?? ""}\0${parsed.model ?? ""}`;
+        }
+
+        /** Combine lightweight session key with `modelDirectories` snapshot and group metadata. */
+        function resolveCardModel(sessionModelKey, directorySnapshot) {
             const groups = Array.isArray(directorySnapshot?.groups) ? directorySnapshot.groups : undefined;
-            const fromSession = normalizeSelectionObject(rawSession, groups);
+            const fromDirectory = normalizeSelectionObject(unwrapRawSelection(directorySnapshot?.current), groups);
+            let fromSession;
+            if (typeof sessionModelKey === "string" && sessionModelKey.length > 0) {
+                const sep = sessionModelKey.indexOf("\0");
+                const provider = sep >= 0 ? sessionModelKey.slice(0, sep) : "";
+                const model = sep >= 0 ? sessionModelKey.slice(sep + 1) : sessionModelKey;
+                fromSession = normalizeSelectionObject({
+                    ...(provider.length > 0 ? { provider } : {}),
+                    ...(model.length > 0 ? { model } : {})
+                }, groups);
+            }
+            if (fromDirectory?.provider !== undefined) {
+                return fromSession?.provider !== undefined && fromSession.provider === fromDirectory.provider
+                    ? { ...fromDirectory, ...fromSession, providerMeta: fromSession.providerMeta ?? fromDirectory.providerMeta }
+                    : fromDirectory;
+            }
+            return fromSession;
+        }
+
+        /** Current session's model selection, merging session store and modelDirectories snapshot. */
+        function activeModelSelection(state, directorySnapshot) {
+            const groups = Array.isArray(directorySnapshot?.groups) ? directorySnapshot.groups : undefined;
+            const fromSession = normalizeSelectionObject(rawSessionSelection(state), groups);
             const fromDirectory = normalizeSelectionObject(unwrapRawSelection(directorySnapshot?.current), groups);
             if (fromDirectory?.provider !== undefined) {
                 return fromSession?.provider !== undefined && fromSession.provider === fromDirectory.provider

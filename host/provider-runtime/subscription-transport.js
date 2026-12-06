@@ -11,6 +11,15 @@ import { LlmError } from "@deepseek-ai/dsh-llm";
 
 const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
 
+export const NO_RETRY_POLICY = Object.freeze({
+    mode: "normal",
+    maxRetries: 0,
+    initialDelayMs: 500,
+    maxDelayMs: 500,
+    jitterRatio: 0,
+    retryableCodes: []
+});
+
 /** Read an SSE response body using the shared EventSourceParserStream. */
 export async function* sseData(response) {
     if (response.body === null) throw new LlmError("subscription stream carried no body", "TRANSPORT");
@@ -24,7 +33,7 @@ export async function* sseData(response) {
 }
 
 /** Map upstream HTTP failure statuses to structured LlmError codes. */
-export function failureFor(label, response, bodyText) {
+function failureFor(label, response, bodyText) {
     const detail = bodyText === undefined || bodyText.length === 0 ? "" : ` ${bodyText.slice(0, 200)}`;
     if (response.status === 401 || response.status === 403) {
         return new LlmError(

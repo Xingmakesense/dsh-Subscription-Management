@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { optionalSubscriptionVendor, requireSubscriptionVendor, subscriptionVendor, vendorSupports } from "./catalog.js";
+import { jwtExpiry } from "./usage/common.js";
 
 export const KIMI_CREDENTIAL_NAME = "UTILITY_APPEARANCE_KIT_KIMI_CREDENTIAL";
 
@@ -47,18 +48,6 @@ function expiryMs(value) {
         if (Number.isFinite(parsed)) return parsed;
     }
     return undefined;
-}
-
-function jwtExpiry(token) {
-    if (typeof token !== "string") return undefined;
-    const parts = token.split(".");
-    if (parts.length !== 3) return undefined;
-    try {
-        const payload = JSON.parse(Buffer.from(parts[1].replaceAll("-", "+").replaceAll("_", "/"), "base64url").toString("utf8"));
-        return expiryMs(payload.exp);
-    } catch {
-        return undefined;
-    }
 }
 
 function stableJson(value) {

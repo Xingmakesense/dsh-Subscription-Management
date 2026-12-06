@@ -31,11 +31,7 @@ function providerSection(family) {
         hiddenModels: z.array(z.string()).default([]),
         recommendedModels: z.array(z.string()).default([...family.recommended]),
         modelContexts: z.dict(z.array(z.number().step(1).min(1))).default({}),
-        visionModels: z.dict(z.boolean()).default({}),
-        ...(family.ns === "mistral-subscription" ? {
-            injectCallSource: z.boolean().default(true),
-            onUnknownEntitlement: z.union(["inject", "passthrough"]).default("inject")
-        } : {})
+        visionModels: z.dict(z.boolean()).default({})
     }).volatile();
 }
 
