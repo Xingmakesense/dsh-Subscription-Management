@@ -16,9 +16,13 @@ export function cachePath() {
  * @param {"plugin"|"engine"|"holiday"} scope diagnostic producer.
  * @param {Record<string, unknown>} patch fields to merge into that scope.
  */
+const lastStatusSignatures = new Map();
+
 export function recordStatus(scope, patch) {
     try {
         const path = join(dirname(cachePath()), "status.json");
+        const signature = `${scope}:${path}:${JSON.stringify(patch)}`;
+        if (lastStatusSignatures.get(scope) === signature) return;
         mkdirSync(dirname(path), { recursive: true });
         let previous = {};
         try {
@@ -38,6 +42,7 @@ export function recordStatus(scope, patch) {
         const tmp = `${path}.tmp`;
         writeFileSync(tmp, body, "utf8");
         renameSync(tmp, path);
+        lastStatusSignatures.set(scope, signature);
     } catch {
         // diagnostics must never cost the plugin
     }

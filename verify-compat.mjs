@@ -6,10 +6,17 @@ const manifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.u
 const client = readFileSync(new URL("./client.js", import.meta.url), "utf8");
 const host = readFileSync(new URL("./host.js", import.meta.url), "utf8");
 const hostAccounts = readFileSync(new URL("./host/accounts.js", import.meta.url), "utf8");
-const hostUsage = readFileSync(new URL("./host/subscriptions/usage.js", import.meta.url), "utf8");
+const hostUsage = [
+    readFileSync(new URL("./host/subscriptions/usage.js", import.meta.url), "utf8"),
+    readFileSync(new URL("./host/subscriptions/usage/common.js", import.meta.url), "utf8"),
+    readFileSync(new URL("./host/subscriptions/usage/oauth.js", import.meta.url), "utf8"),
+    readFileSync(new URL("./host/subscriptions/usage/parsers.js", import.meta.url), "utf8"),
+    readFileSync(new URL("./host/subscriptions/usage/fetchers.js", import.meta.url), "utf8")
+].join("\n");
 const hostCredentials = readFileSync(new URL("./host/subscriptions/credentials.js", import.meta.url), "utf8");
 const hostSubscriptions = readFileSync(new URL("./host/subscriptions/index.js", import.meta.url), "utf8");
-const hostSource = [hostAccounts, hostUsage, hostCredentials, hostSubscriptions].join("\n");
+const hostMistralSignIn = readFileSync(new URL("./host/subscriptions/mistral-signin.js", import.meta.url), "utf8");
+const hostSource = [hostAccounts, hostUsage, hostCredentials, hostSubscriptions, hostMistralSignIn].join("\n");
 const readme = readFileSync(new URL("./README.md", import.meta.url), "utf8");
 const patch = readFileSync(new URL("./cordis.patch.yml", import.meta.url), "utf8");
 const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
@@ -23,6 +30,7 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "client/runtime.js",
     "client/options.js",
     "client/subscription-catalog.js",
+    "client/vendor-match.js",
     "client/quota.js",
     "client/deepseek-balance.js",
     "client/balance-card.js",
@@ -38,7 +46,18 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "host/subscriptions/http.js",
     "host/subscriptions/index.js",
     "host/subscriptions/kimi-oauth.js",
+    "host/subscriptions/mistral-signin.js",
     "host/subscriptions/usage.js",
+    "host/subscriptions/usage/common.js",
+    "host/subscriptions/usage/oauth.js",
+    "host/subscriptions/usage/parsers.js",
+    "host/subscriptions/usage/fetchers.js",
+    "host/provider-runtime/index.js",
+    "host/provider-runtime/subscription-transport.js",
+    "host/provider-runtime/subscription-oauth.js",
+    "host/provider-runtime/mistral-gating.js",
+    "host/provider-runtime/mistral-subscription.js",
+    "host/provider-runtime/telemetry-view.js",
     "subscriptions.json",
     "cordis.patch.yml",
     "locale/*.json",

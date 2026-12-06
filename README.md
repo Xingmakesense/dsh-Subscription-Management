@@ -1,14 +1,14 @@
 # dsh-Subscription-Management
 
-> 版本 `1.3.3` · 需要 DSH `>= 0.2.1-rc.2`
+> 版本 `1.4.0` · 需要 DSH `>= 0.2.1-rc.2`
 
-DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude 与 ChatGPT 的订阅登录会直接挂成 DSH 原生 provider，模型选完就能用。
+DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 
 ## 三条设计原则
 
-1. **订阅按提供商匹配，模型名永不作为依据。** 先比对整串 provider id（`providerIds`），再按 provider id 的单词比对（`mistral-vibecode` → Mistral、`zai-glm` → GLM、`google-gemini` → Gemini），因此同一家订阅在不同部署里叫法不同也能自动适配；而 `my-relay`、`openrouter` 这类中转商不会被误判成官方订阅。
-2. **API Key 类订阅不替用户写模型设置。** Kimi Code、Mistral、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等由你在控制台创建“走订阅的 API Key”，模型也在 DSH 设置 → 模型中自己添加；插件只做认证与额度。
-3. **登录类订阅由插件接下。** Claude Pro/Max 与 ChatGPT Plus/Pro 没有可用 API Key，只有 OAuth 登录，所以本插件把它们挂成原生 provider（`claude-subscription` / `codex-subscription`）。连同 Protocom、OpenCode Go、Command Code、ClinePass（插件自带 provider runtime），这 6 家在认证后自动写入对应 provider 分组、上下文档位与图片能力。
+1. **订阅按提供商匹配，模型名永不作为依据。** 先比对整串 provider id（`providerIds`），再按 provider id 的单词（含驼峰命名如 `mistralApi`）与明确接口域名（如 `https://api.mistral.ai`）比对，因此同一家订阅在不同部署或自定义 API 名称下都能自动识别；而 `my-relay`、`openrouter` 这类中转商不会被误判成官方订阅。
+2. **标准 API Key 订阅不替用户写模型设置。** Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等由你在控制台创建“走订阅的 API Key”，模型也在 DSH 设置 → 模型中自己添加；插件只做认证与额度。
+3. **直连订阅 provider 由插件原生接管。** Claude Pro/Max 与 ChatGPT Plus/Pro 通过 OAuth 登录挂成原生 provider（`claude-subscription` / `codex-subscription`）；Mistral 支持 PKCE 浏览器一键登录或 API Key，认证后直接挂成 `mistral-subscription`，零本地代理直连 `https://api.mistral.ai` 并自动配置模型与 Vibe 额度分流；连同 Protocom、OpenCode Go、Command Code、ClinePass，这 7 家会在认证后自动启用对应原生 provider 分组。
 
 ## 功能
 
@@ -52,7 +52,7 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 | Qwen | Alibaba Coding Plan / DashScope API Key | Alibaba Coding Plan console RPC，国际/中国区回退 |
 | Gemini | Gemini CLI OAuth 只读导入 | `v1internal:retrieveUserQuota` |
 | Google Antigravity | `agy` 只读导入或粘贴 token JSON | `v1internal:retrieveUserQuotaSummary`：5 小时 + 周窗口 |
-| Mistral | Mistral API Key | `GET https://api.mistral.ai/v1/billing/budget`：月度等价额度 |
+| Mistral | Mistral API Key / PKCE 浏览器登录 | `GET https://api.mistral.ai/v1/billing/budget`：月度等价额度（优先展示 Vibe Code 额度池）；原生直连 `mistral-subscription` 按 `vibe_budget` 资格自动附带 `metadata.call_source` 走 Vibe 额度，不修改系统提示词并附带 `x-affinity` 以保持缓存命中 |
 | Devin | `devin-session-token$` 会话 Token | Codeium `GetUserStatus` |
 | Kilo | Kilo API Token 或 CLI 只读导入 | `app.kilo.ai/api/trpc` |
 | Kiro | `kiro-auth-token.json` 或 OAuth JSON | `q.<region>.amazonaws.com/getUsageLimits` |
@@ -64,14 +64,22 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 | Command Code | 订阅 API Key | 作者 `CommandCodeAccountService` 读取 credits/usage |
 | ClinePass | ClinePass API Key | Host 保存并验证凭据 |
 
-## 订阅登录类 provider（Claude / Codex）
+## 原生直连订阅 provider（Claude / Codex / Mistral Vibe）
 
 | provider id | 认证 | 端点 | 关键约束 |
 |---|---|---|---|
 | `claude-subscription` | Claude OAuth access token（每次请求读取，过期自动刷新；CLI 导入的记录只读不写） | `POST https://api.anthropic.com/v1/messages?beta=true` | 头：`Authorization: Bearer`（不发 `x-api-key`）、`anthropic-version: 2023-06-01`、`anthropic-beta: oauth-2025-04-20`、`user-agent: claude-cli/...`、`x-app: cli`；`system` 必须是块数组，首块精确等于 `You are Claude Code, Anthropic's official CLI for Claude.` |
 | `codex-subscription` | ChatGPT OAuth access token + 账号 id（取自 Codex `auth.json` 的 `tokens.account_id`） | `POST https://chatgpt.com/backend-api/codex/responses` | 头：`Authorization: Bearer`、`chatgpt-account-id`、`OpenAI-Beta: responses=experimental`、`originator: codex_cli_rs`、`session_id`；body `store:false`、`tool_choice:auto`、`parallel_tool_calls:true`、`include:["reasoning.encrypted_content"]` |
+| `mistral-subscription` | Mistral PKCE 浏览器登录或 API Key（复用 `/v1/billing/budget` 资格缓存） | `POST https://api.mistral.ai/v1/responses`（或 `/v1/chat/completions`） | **零本地网关**：在原生请求 JSON 体中对有 `vibe_budget` 额度的账号注入 `metadata: { call_source: "vibe_code" }`，纯 Studio API Key 原样不改；不改动 `system`/`instructions`/`tools`/`input` 前缀，并携带稳定 `x-affinity: <sessionId>` 以保留 KV 缓存命中；模型列表来自 `GET /v1/models` 并缓存 |
 
-模型目录写在 `host/provider-runtime/subscription-oauth.js` 的 registry 里：Claude 侧是 Opus / Sonnet / Haiku 5.5 与 4.x 系列（200K，另带 1M 档位），Codex 侧是 GPT-6 Astra 与 GPT-5.6 / 5.5 系列（272K）。厂商上新型号时改这一处即可。
+Claude 与 Codex 的静态模型目录写在 `host/provider-runtime/subscription-oauth.js`，Mistral Vibe 适配器与模型发现写在 `host/provider-runtime/mistral-subscription.js`。
+
+## 性能、内存与磁盘优化
+
+- **直连零代理**：Mistral Vibe 不再启动本地 HTTP 转发桥，消除回环网络跳数、请求体重复解析/序列化以及本地 `requests.jsonl` 磁盘写入。
+- **按需后台刷新**：侧栏卡片先通过单次 `auth/status` 发现真正已配置的厂商，只刷新已配置厂商（不再初始化或每 5 分钟轮询全部 18 家目录厂商）。
+- **多层复用与有界缓存**：Mistral 额度探测在 `usage` 查询与模型请求之间共享（10 分钟 TTL、最多 16 项）；非强制 `usage` RPC 共享 30 秒缓存；`Intl` 格式化器与 `SUBSCRIPTION_VENDORS` 索引在模块加载时预编译；OAuth/PKCE 进行中流表限制上限 16 项。
+- **磁盘写入合并**：DeepSeek 今日余额账本与 `status.json` 在状态未变化时跳过多余的临时文件写入与原子重命名。
 
 ## 开发经验与踩过的坑
 
@@ -165,10 +173,10 @@ node verify-compat.mjs                 # 与本机 DSH 版本的槽位/清单兼
 
 ## 文件结构
 
-- `client/`：卡片、认证页、厂商目录与轮次刷新状态机。
+- `client/`：卡片、认证页、厂商目录、提供商匹配/模型选择读取（`vendor-match.js`）与轮次刷新状态机。
 - `host/accounts.js`：DeepSeek 余额/今日账本、Host RPC 前缀路由与请求信封处理。
-- `host/subscriptions/`：凭据、CLI 导入、Kimi 设备 OAuth、HTTP、验证与用量适配器。
-- `host/provider-runtime/`：DSH 原生模型注册、作者额度服务接入与统一视图投影，以及源自 `dsh-protocom-api` 的 Host 协议与模型运行时。
+- `host/subscriptions/`：凭据、CLI 导入、Kimi 设备 OAuth、Mistral PKCE 浏览器登录、HTTP、验证与模块化用量适配器（`usage/`）。
+- `host/provider-runtime/`：DSH 原生模型注册、Mistral Vibe 资格门控与直连适配器（`mistral-gating.js` / `mistral-subscription.js`）、共享流式传输（`subscription-transport.js`）、Claude/Codex OAuth 适配器及源自 `dsh-protocom-api` 的 Host 协议运行时。
 - `host/provider-runtime/subscription-oauth.js`：Claude 与 ChatGPT/Codex 订阅登录 provider，复用 vendored 的请求序列化与 SSE 翻译，只替换 URL、认证头与 Claude 的 system 身份块。
 - `subscriptions.json`：唯一厂商目录（`providerIds`、`modelSetup`、`quotaKind`、`quotaSource`），构建时注入 Client。
 - `docs/QUOTA-SOURCES.md`：各厂商额度接口的字段与来源汇总。

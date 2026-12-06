@@ -50,19 +50,26 @@ function deepseekLedgerPath() {
     return join(dirname(cachePath()), "deepseek-usage.json");
 }
 
-function readDeepseekLedger() {
+const ledgerCache = new Map();
+
+function readDeepseekLedger(path) {
+    const cached = ledgerCache.get(path);
+    if (cached !== undefined) return cached;
     try {
-        const parsed = JSON.parse(readFileSync(deepseekLedgerPath(), "utf8"));
-        if (parsed !== null && typeof parsed === "object") return parsed;
+        const parsed = JSON.parse(readFileSync(path, "utf8"));
+        if (parsed !== null && typeof parsed === "object") {
+            ledgerCache.set(path, parsed);
+            return parsed;
+        }
     } catch {
         // missing/corrupt ledger starts a fresh observation window
     }
     return {};
 }
 
-function writeDeepseekLedger(ledger) {
+function writeDeepseekLedger(path, ledger) {
     try {
-        const path = deepseekLedgerPath();
+        ledgerCache.set(path, ledger);
         mkdirSync(dirname(path), { recursive: true });
         const tmp = `${path}.tmp`;
         writeFileSync(tmp, JSON.stringify(ledger), "utf8");
@@ -73,16 +80,20 @@ function writeDeepseekLedger(ledger) {
 }
 
 function recordTodayUsage(balance, currency, now = Date.now()) {
+    const path = deepseekLedgerPath();
     const day = beijingDayKey(now);
-    const previous = readDeepseekLedger();
+    const previous = readDeepseekLedger(path);
     const sameDay = previous.date === day && previous.currency === currency;
     let todayUsage = sameDay && Number.isFinite(previous.todayUsage) ? previous.todayUsage : 0;
     const lastBalance = sameDay && Number.isFinite(previous.lastBalance) ? previous.lastBalance : undefined;
     if (lastBalance !== undefined && Number.isFinite(balance) && balance < lastBalance) {
         todayUsage = Number((todayUsage + (lastBalance - balance)).toFixed(8));
     }
-    writeDeepseekLedger({ date: day, currency, lastBalance: balance, todayUsage, updatedAt: now });
-    return Number(todayUsage.toFixed(8));
+    const normalizedUsage = Number(todayUsage.toFixed(8));
+    if (!sameDay || previous.lastBalance !== balance || previous.todayUsage !== normalizedUsage) {
+        writeDeepseekLedger(path, { date: day, currency, lastBalance: balance, todayUsage: normalizedUsage, updatedAt: now });
+    }
+    return normalizedUsage;
 }
 
 async function deepseekApiKeyBalance(scope) {

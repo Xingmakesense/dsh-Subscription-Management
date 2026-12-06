@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
 import { installProviderRuntime } from "./host/provider-runtime/index.js";
+import {
+    ENTITLEMENT,
+    clearMistralEntitlementCache,
+    entitlementOf,
+    shouldInjectCallSource,
+    vibeRemaining
+} from "./host/provider-runtime/mistral-gating.js";
 import { vendorCredentialName } from "./host/subscriptions/credentials.js";
 
 const writes = [];
@@ -318,6 +325,178 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.equal(codexModels.some((model) => model.id.startsWith("gpt-6-astra")), true);
     assert.equal(codexModels.every((model) => model.id.includes("ctx@undefined") === false), true,
         "no catalog entry may leak an undefined context variant");
+}
+
+// Mistral Vibe native direct provider & entitlement gating.
+{
+    const vibeBudget = {
+        vibe_budget: { usage_percentage: 10, initial_budget: 300, currency: "USD" },
+        api_budget: { usage_percentage: 20, initial_budget: 30, currency: "USD" }
+    };
+    const eVibe = entitlementOf(vibeBudget, 200);
+    assert.equal(eVibe.state, ENTITLEMENT.VIBE);
+    assert.equal(shouldInjectCallSource(eVibe.state), true);
+    assert.equal(vibeRemaining(eVibe), 270);
+
+    const eApiOnly = entitlementOf({ api_budget: { usage_percentage: 5, initial_budget: 30, currency: "USD" } }, 200);
+    assert.equal(eApiOnly.state, ENTITLEMENT.API_ONLY);
+    assert.equal(shouldInjectCallSource(eApiOnly.state), false);
+    assert.equal(entitlementOf({ vibe_budget: { initial_budget: 0 }, api_budget: { initial_budget: 30 } }, 200).state, ENTITLEMENT.API_ONLY);
+    assert.equal(entitlementOf({}, 403).state, ENTITLEMENT.UNKNOWN);
+    assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "inject"), true);
+    assert.equal(shouldInjectCallSource(ENTITLEMENT.UNKNOWN, "passthrough"), false);
+
+    const MISTRAL_RESPONSES_SSE = [
+        'data: {"type":"response.created","response":{"id":"r1","model":"mistral-large-4"}}\n\n',
+        'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"i1","type":"message","role":"assistant","content":[]}}\n\n',
+        'data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"vibe"}\n\n',
+        'data: {"type":"response.output_item.done","output_index":0,"item":{"id":"i1","type":"message","role":"assistant","content":[{"type":"output_text","text":"vibe"}]}}\n\n',
+        'data: {"type":"response.completed","response":{"id":"r1","usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}}\n\n'
+    ].join("");
+    const MISTRAL_CHAT_SSE = [
+        'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"direct"}}]}\n\n',
+        'data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n',
+        'data: [DONE]\n\n'
+    ].join("");
+
+    let modelsCalls = 0;
+    let budgetCalls = 0;
+    const mistralRequests = [];
+    globalThis.fetch = async (input, init = {}) => {
+        const url = String(input);
+        const auth = init.headers?.authorization ?? init.headers?.Authorization;
+        if (url === "https://api.mistral.ai/v1/models") {
+            modelsCalls += 1;
+            return new Response(JSON.stringify({
+                data: [
+                    { id: "mistral-large-4", name: "Mistral Large 4", max_context_length: 1_048_576, capabilities: { completion_chat: true, vision: true } },
+                    { id: "deprecated-model", deprecation: "2026-01-01", capabilities: { completion_chat: true } },
+                    { id: "mistral-embed", capabilities: { completion_chat: false } }
+                ]
+            }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url === "https://api.mistral.ai/v1/billing/budget") {
+            budgetCalls += 1;
+            if (auth === "Bearer vibe-key") {
+                return new Response(JSON.stringify(vibeBudget), { status: 200 });
+            }
+            return new Response(JSON.stringify({ api_budget: { initial_budget: 30, usage_percentage: 5, currency: "USD" } }), { status: 200 });
+        }
+        if (url === "https://api.mistral.ai/v1/responses" || url === "https://api.mistral.ai/v1/chat/completions") {
+            mistralRequests.push({ url, headers: init.headers ?? {}, body: JSON.parse(init.body) });
+            const sse = url.endsWith("/responses") ? MISTRAL_RESPONSES_SSE : MISTRAL_CHAT_SSE;
+            return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
+        }
+        throw new Error(`unexpected Mistral runtime URL: ${url}`);
+    };
+
+    clearMistralEntitlementCache();
+    let currentKey = "vibe-key";
+    let currentProtocol = "responses";
+    const mistralStore = new Map([
+        [vendorCredentialName("mistral"), JSON.stringify({ version: 1, kind: "api-key", secret: "vibe-key", source: "manual" })]
+    ]);
+    const mistralScope = {
+        credentials: {
+            async resolve(ref) {
+                if (String(ref) === vendorCredentialName("mistral")) {
+                    return { value: JSON.stringify({ version: 1, kind: "api-key", secret: currentKey, source: "manual" }) };
+                }
+                const value = mistralStore.get(String(ref));
+                return value === undefined ? undefined : { value };
+            }
+        }
+    };
+    const mistralWrites = [];
+    const mistralDirectories = [];
+    const mistralAdapters = [];
+    const mistralCtx = {
+        logger: { warn() {} },
+        get(key) { return key === "settings" ? { async mutate(_ns, ops) { mistralWrites.push(...ops); } } : undefined; },
+        effect(callback) { return callback(); },
+        on() { return () => {}; },
+        llm: {
+            registerConfigurableProviders(entries) { mistralDirectories.push(...entries); return () => {}; },
+            registerModelDiscovery() { return () => {}; },
+            registerAdapter(routes, adapter) {
+                const entry = { routes: [...routes], adapter };
+                mistralAdapters.push(entry);
+                const dispose = () => {};
+                dispose.replace = (next) => { entry.routes = [...next]; };
+                return dispose;
+            }
+        }
+    };
+    const mistralRuntime = installProviderRuntime(mistralCtx, () => ({
+        enabled: true,
+        providers: {
+            mistralSubscription: {
+                groups: {
+                    mistral: { enabled: true, protocol: currentProtocol }
+                }
+            }
+        }
+    }));
+    await mistralRuntime.attach(mistralScope);
+
+    assert.equal(mistralDirectories.some((entry) => entry.provider === "mistral-subscription"), true,
+        "Mistral Vibe must register as a configurable native provider");
+    assert.equal(mistralWrites.some((op) => op.path.join(".") === "providers.mistralSubscription.groups.mistral.enabled" && op.value === true), true);
+    assert.equal(mistralWrites.some((op) => op.path.join(".") === "providers.mistralSubscription.visionModels.mistral-large-4" && op.value === true), true);
+
+    const adapterEntry = mistralAdapters.find((entry) => entry.routes.includes("mistral-subscription"));
+    assert.ok(adapterEntry !== undefined, "mistral-subscription adapter must be mounted");
+    const listed = await adapterEntry.adapter.listModels("mistral-subscription");
+    assert.equal(listed.some((m) => m.id === "mistral-large-4"), true, "bare model id must be listed cleanly");
+    assert.equal(listed.some((m) => m.id === "deprecated-model"), false, "deprecated models must be excluded");
+    assert.equal(listed.some((m) => m.id === "mistral-embed"), false, "non-chat models must be excluded");
+
+    const messages = [{ role: "user", content: [{ type: "text", text: "hi" }] }];
+    let out = "";
+    for await (const chunk of adapterEntry.adapter.stream({
+        provider: "mistral-subscription",
+        model: "mistral-large-4",
+        messages,
+        system: "CACHE_PREFIX",
+        sessionId: "sess-kv-1"
+    })) {
+        if (typeof chunk.text === "string") out += chunk.text;
+    }
+    assert.equal(out, "vibe");
+    assert.equal(mistralRequests[0].url, "https://api.mistral.ai/v1/responses");
+    assert.equal(mistralRequests[0].headers["x-affinity"], "sess-kv-1", "session affinity preserves KV cache");
+    assert.equal(mistralRequests[0].body.instructions, "CACHE_PREFIX", "system prefix must remain untouched");
+    assert.deepEqual(mistralRequests[0].body.metadata, { call_source: "vibe_code" }, "Vibe key injects call_source");
+
+    // Second request reuses cached entitlement without another /v1/billing/budget call.
+    currentProtocol = "chat-completions";
+    let chatOut = "";
+    for await (const chunk of adapterEntry.adapter.stream({
+        provider: "mistral-subscription",
+        model: "mistral-large-4",
+        messages,
+        system: "CACHE_PREFIX",
+        sessionId: "sess-kv-1"
+    })) {
+        if (typeof chunk.text === "string") chatOut += chunk.text;
+    }
+    assert.equal(chatOut, "direct");
+    assert.equal(budgetCalls, 1, "entitlement probe must be cached across requests");
+    assert.equal(mistralRequests[1].url, "https://api.mistral.ai/v1/chat/completions");
+    assert.deepEqual(mistralRequests[1].body.metadata, { call_source: "vibe_code" });
+
+    // Switching to an API-only key clears entitlement cache and NEVER injects metadata.call_source.
+    currentKey = "api-only-key";
+    await mistralRuntime.sync();
+    for await (const _chunk of adapterEntry.adapter.stream({
+        provider: "mistral-subscription",
+        model: "mistral-large-4",
+        messages,
+        system: "CACHE_PREFIX"
+    })) { /* consume */ }
+    assert.equal(budgetCalls, 2);
+    assert.equal(mistralRequests[2].body.metadata, undefined, "pure Studio API key must not be hijacked into Vibe pool");
+    assert.equal(modelsCalls, 1, "model listing must stay cached until invalidated");
 }
 
 console.log("provider runtime checks passed");

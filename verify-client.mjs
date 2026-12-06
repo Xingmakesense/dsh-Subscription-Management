@@ -39,7 +39,11 @@ const {
     vendorForModel,
     vendorForProvider,
     activeModelLabel,
+    activeModelSelection,
     activeModelProvider,
+    activeSessionIdOf,
+    vendorForHost,
+    providerWords,
     quotaRowText,
     runningSessionIds,
     endedRunningSessions,
@@ -205,6 +209,16 @@ const {
     // A deployment may name the same subscription differently; the provider id
     // is matched word by word so no per-deployment mapping is needed.
     assert.equal(vendorForProvider("mistral-vibecode"), "mistral", "a compound provider id still resolves");
+    assert.equal(vendorForProvider("mistralApi"), "mistral", "camelCase provider id resolves");
+    assert.equal(vendorForProvider("MistralVibe"), "mistral");
+    assert.equal(vendorForProvider("mistral-subscription"), "mistral");
+    assert.equal(vendorForProvider("vibe"), "mistral");
+    assert.equal(vendorForProvider("my-custom-provider", { baseURL: "https://api.mistral.ai/v1" }), "mistral",
+        "unambiguous official host resolves custom provider ids");
+    assert.equal(vendorForProvider("my-custom-provider", { displayName: "Mistral API" }), "mistral");
+    assert.equal(vendorForHost("https://api.mistral.ai/v1"), "mistral");
+    assert.equal(vendorForHost("https://openrouter.ai/api/v1"), undefined);
+    assert.equal(vendorForModel("mistral-large-4"), undefined, "bare Mistral model id must never match without provider");
     assert.equal(vendorForProvider("zai-glm"), "glm");
     assert.equal(vendorForProvider("google-gemini"), "gemini");
     assert.equal(vendorForProvider("anthropic-claude"), "claude");
@@ -227,6 +241,19 @@ const {
         byId: { a: { id: "a", retainedBy: { mainView: 1 } } },
         projectionsBySession: { a: { values: { modelSelection: { next: { provider: "z.ai", model: "glm-4.6" } } } } }
     }), "z.ai");
+    // Session store `.current` / `.effective` and modelDirectories snapshot fallback.
+    assert.equal(activeModelProvider({
+        byId: { a: { id: "a", active: true } },
+        projectionsBySession: { a: { values: { modelSelection: { current: { provider: "mistral", model: "mistral-large-4" } } } } }
+    }), "mistral");
+    const dirSelection = activeModelSelection(undefined, {
+        current: { provider: "custom-mistral", model: "mistral-large-4" },
+        groups: [{ id: "custom-mistral", displayName: "Mistral API", baseURL: "https://api.mistral.ai/v1" }]
+    });
+    assert.equal(dirSelection.provider, "custom-mistral");
+    assert.equal(dirSelection.providerMeta.baseURL, "https://api.mistral.ai/v1");
+    assert.equal(vendorForModel(dirSelection.model, dirSelection.provider, dirSelection.providerMeta), "mistral");
+    assert.equal(activeSessionIdOf({ activeSessionId: "s-main", byId: {} }), "s-main");
     // Equivalent amounts (Mistral) render money, not a percentage.
     assert.equal(quotaRowText({ used: 10, limit: 40, unit: "amount", currency: "USD" }).includes("30"), true);
     assert.equal(quotaRowText({ used: 25, limit: 100 }), "75%");

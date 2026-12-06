@@ -1,5 +1,7 @@
         // Sidebar card: subscription quota above, DeepSeek balance/today below.
         const DEEPSEEK_FALLBACK_CURRENCY = "CNY";
+        const CURRENCY_FORMATTERS = new Map();
+        const EMPTY_CONFIGURED_LIST = Object.freeze([]);
 
         function formatQuotaPercent(percent) {
             return Number.isFinite(percent) ? `${Math.round(Math.max(0, Math.min(100, percent)))}%` : "—";
@@ -9,7 +11,12 @@
             if (!Number.isFinite(amount)) return undefined;
             const code = typeof currency === "string" && currency.length > 0 ? currency : DEEPSEEK_FALLBACK_CURRENCY;
             try {
-                return new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(amount);
+                let formatter = CURRENCY_FORMATTERS.get(code);
+                if (formatter === undefined) {
+                    formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: code });
+                    CURRENCY_FORMATTERS.set(code, formatter);
+                }
+                return formatter.format(amount);
             } catch {
                 return `${formatQuotaNumber(amount)} ${code}`;
             }
@@ -28,68 +35,8 @@
 
         function subscriptionVendorName(vendor) {
             if (typeof vendor !== "string" || vendor.length === 0) return "订阅";
-            const known = SUBSCRIPTION_VENDORS.find((item) => item.id === vendor);
+            const known = VENDOR_BY_ID.get(vendor);
             return known?.name ?? vendor.charAt(0).toUpperCase() + vendor.slice(1);
-        }
-
-        /**
-         * The exact DSH provider routes a subscription owns.
-         *
-         * The catalog lists them explicitly; a vendor id is always its own
-         * route. Legacy catalogs used `modelAliases` for the same purpose.
-         */
-        function providerRouteIds(vendor) {
-            const explicit = Array.isArray(vendor?.providerIds) ? vendor.providerIds
-                : Array.isArray(vendor?.modelAliases) ? vendor.modelAliases : [];
-            return [vendor?.id, ...explicit]
-                .filter((id) => typeof id === "string" && id.trim().length > 0)
-                .map((id) => id.trim().toLowerCase());
-        }
-
-        /**
-         * The words a provider id is built from.
-         *
-         * Deployments name the same subscription differently (`mistral`,
-         * `mistral-vibecode`, `z.ai`, `zai-glm`, `google-gemini`), so the route is
-         * also matched word by word. Dots stay inside a word because "z.ai" is a
-         * provider id, not the word "z".
-         */
-        function providerWords(provider) {
-            if (typeof provider !== "string") return [];
-            return provider
-                .trim()
-                .toLowerCase()
-                .split(/[^a-z0-9.]+/u)
-                .map((word) => word.replace(/^\.+|\.+$/gu, ""))
-                .filter((word) => word.length > 0);
-        }
-
-        /**
-         * Which subscription vendor owns a provider route.
-         *
-         * Only the **provider** is evidence — never the model name: a relay that
-         * happens to serve `glm-4.6` is not the Z.ai subscription. The whole route
-         * is matched first, then each word of it, so `mistral-vibecode` still
-         * resolves to Mistral without any per-deployment hard-coding.
-         */
-        function vendorForProvider(provider) {
-            const route = typeof provider === "string" ? provider.trim().toLowerCase() : "";
-            if (route.length === 0) return undefined;
-            const exact = SUBSCRIPTION_VENDORS.find((vendor) => providerRouteIds(vendor).includes(route));
-            if (exact !== undefined) return exact.id;
-            const words = providerWords(provider);
-            if (words.length === 0) return undefined;
-            const matched = SUBSCRIPTION_VENDORS.find((vendor) =>
-                providerRouteIds(vendor).some((id) => words.includes(id)));
-            return matched?.id;
-        }
-
-        /** Which subscription vendor the selected model belongs to, if any. */
-        function vendorForModel(model, provider) {
-            if (typeof provider === "string" && provider.trim().length > 0) return vendorForProvider(provider);
-            // Without a provider field the label is the only evidence available;
-            // it still has to name a provider route, never a bare model id.
-            return vendorForProvider(model);
         }
 
         /**
@@ -141,10 +88,8 @@
                     .map((vendor) => vendor.id)
                 : [];
             const ids = [...new Set([...loaded, ...list])];
-            return ids.sort((left, right) => {
-                const order = SUBSCRIPTION_VENDORS.map((vendor) => vendor.id);
-                return order.indexOf(left) - order.indexOf(right);
-            });
+            return ids.sort((left, right) =>
+                (VENDOR_ORDER_INDEX.get(left) ?? 999) - (VENDOR_ORDER_INDEX.get(right) ?? 999));
         }
 
         /** Vendor list + per-vendor usage rows + the vendors still without data. */
@@ -503,38 +448,28 @@
                 percent);
         }
 
-        /** Current session's model selection, split into provider and model. */
-        function activeModelSelection(state) {
-            const sessions = state?.byId ?? {};
-            const current = Object.values(sessions).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
-                ?? Object.values(sessions).find((session) => session?.id !== undefined && session?.running === true);
-            if (current === undefined) return undefined;
-            const values = state?.projectionsBySession?.[current.id]?.values ?? {};
-            const selection = values.modelSelection?.next ?? values.modelSelection;
-            if (typeof selection === "string") return { model: selection };
-            const model = selection?.model ?? selection?.modelId ?? selection?.id;
-            const provider = selection?.provider ?? selection?.providerId ?? selection?.directory ?? selection?.vendor;
-            const hasModel = typeof model === "string" && model.length > 0;
-            const hasProvider = typeof provider === "string" && provider.length > 0;
-            if (!hasModel && !hasProvider) return undefined;
-            return {
-                ...(hasProvider ? { provider } : {}),
-                ...(hasModel ? { model } : {})
-            };
-        }
-
-        /** Display label for the selected model. */
-        function activeModelLabel(state) {
-            const selection = activeModelSelection(state);
-            if (selection === undefined) return undefined;
-            return [selection.provider, selection.model]
-                .filter((part) => typeof part === "string" && part.length > 0)
-                .join(" ") || undefined;
-        }
-
-        /** Exact DSH provider route of the selected model; the only vendor signal. */
-        function activeModelProvider(state) {
-            return activeModelSelection(state)?.provider;
+        function useDirectorySnapshot(directory) {
+            const read = () => (directory !== undefined && typeof directory.getSnapshot === "function"
+                ? directory.getSnapshot()
+                : undefined);
+            const [snapshot, setSnapshot] = react.useState(read);
+            const loadedDirectories = react.useRef(new WeakSet());
+            react.useEffect(() => {
+                const current = read();
+                setSnapshot(current);
+                if (directory === undefined) return undefined;
+                if (typeof directory.load === "function" && !loadedDirectories.current.has(directory)) {
+                    loadedDirectories.current.add(directory);
+                    if (current?.current === undefined || !Array.isArray(current?.groups) || current.groups.length === 0) {
+                        void directory.load().catch(() => {});
+                    }
+                }
+                if (typeof directory.subscribe !== "function") return undefined;
+                return directory.subscribe(() => {
+                    setSnapshot(read());
+                });
+            }, [directory]);
+            return snapshot;
         }
 
         /**
@@ -562,9 +497,10 @@
             return now - lastAt >= intervalMs;
         }
 
-        function BalanceCard({ rpc, wide, useSessions }) {
+        function BalanceCard({ rpc, wide, useSessions, modelDirectories }) {
             const [kimiState, refreshKimi] = useQuotaController(rpc, { autoStart: false });
             const [deepState, refreshDeep] = useDeepSeekController(rpc);
+            const [configuredVendors, setConfiguredVendors] = react.useState(EMPTY_CONFIGURED_LIST);
             const narrow = wide === false;
             const preferredVendor = react.useRef(undefined);
             const initialRequested = react.useRef(false);
@@ -574,6 +510,8 @@
             const lastRefreshAt = react.useRef(Date.now());
             const busyRef = react.useRef(busy);
             busyRef.current = busy;
+            const configuredRef = react.useRef(configuredVendors);
+            configuredRef.current = configuredVendors;
             const refreshAll = react.useCallback(() => {
                 lastRefreshAt.current = Date.now();
                 // The selected vendor is the only primary read; the rest only
@@ -586,26 +524,60 @@
             }, [refreshKimi, refreshDeep]);
             const sessionsHook = typeof useSessions === "function" ? useSessions : useNoSessions;
             const runningIds = sessionsHook(runningSessionIds);
-            const modelLabel = sessionsHook(activeModelLabel);
-            const modelProvider = sessionsHook(activeModelProvider);
-            // Every configured vendor is read once, so the card can list them all.
-            const configuredVendors = react.useMemo(() => vendorOrder(readStoredList(SUBSCRIPTION_HIDDEN_KEY)), []);
-            const configuredRef = react.useRef(configuredVendors);
-            configuredRef.current = configuredVendors;
-            const requested = react.useRef(new Set());
-            // The model-linked vendor wins over the "just verified" convenience:
-            // the card follows the model selector whenever it can name a vendor.
+            const activeSessionId = sessionsHook(activeSessionIdOf);
+            const directory = react.useMemo(() => {
+                if (modelDirectories === undefined || typeof modelDirectories?.directoryFor !== "function") return undefined;
+                try {
+                    return modelDirectories.directoryFor(activeSessionId);
+                } catch {
+                    return undefined;
+                }
+            }, [modelDirectories, activeSessionId]);
+            const directorySnapshot = useDirectorySnapshot(directory);
+            const sessionSelection = sessionsHook((state) => {
+                const selection = activeModelSelection(state, directorySnapshot);
+                if (selection === undefined) return "";
+                return JSON.stringify(selection);
+            });
+            const resolvedSelection = react.useMemo(() => {
+                if (typeof sessionSelection === "string" && sessionSelection.length > 0) {
+                    try {
+                        return JSON.parse(sessionSelection);
+                    } catch {
+                        // fall through to directory snapshot
+                    }
+                }
+                return activeModelSelection(undefined, directorySnapshot);
+            }, [sessionSelection, directorySnapshot]);
+            const modelProvider = resolvedSelection?.provider;
+            const modelMeta = resolvedSelection?.providerMeta;
+            const modelLabel = [resolvedSelection?.provider, resolvedSelection?.model]
+                .filter((part) => typeof part === "string" && part.length > 0)
+                .join(" ") || undefined;
+            const modelVendor = vendorForModel(modelLabel, modelProvider, modelMeta);
             const modelVendorRef = react.useRef(undefined);
-            modelVendorRef.current = vendorForModel(modelLabel, modelProvider);
-            // A background read only fills that vendor's entry for the hover text.
-            const readVendor = (vendor, force) => {
-                if (typeof vendor !== "string" || vendor.length === 0) return;
-                requested.current.add(vendor);
-                refreshKimi(force, vendor, { primary: false });
-            };
-            const readConfigured = () => {
-                for (const vendor of configuredRef.current) readVendor(vendor, false);
-            };
+            modelVendorRef.current = modelVendor;
+
+            const syncConfiguredVendors = react.useCallback(() => {
+                if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
+                void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
+                    .then(unwrapKimiRpc)
+                    .then((status) => {
+                        const vendors = status?.vendors;
+                        if (vendors === null || typeof vendors !== "object") return;
+                        const hidden = readStoredList(SUBSCRIPTION_HIDDEN_KEY);
+                        const activeList = vendorOrder(hidden).filter((id) =>
+                            vendors[id]?.configured === true && vendors[id]?.needsReconnect !== true);
+                        setConfiguredVendors(activeList);
+                        for (const vendor of activeList) {
+                            if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
+                                refreshKimi(false, vendor, { primary: false });
+                            }
+                        }
+                    })
+                    .catch(() => {});
+            }, [rpc, refreshKimi]);
+
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
             const view = balanceCardView(kimiState, deepState, modelLabel, Object.fromEntries(
@@ -630,15 +602,16 @@
                         preferredVendor.current = active;
                         refreshKimi(true, active);
                     }
+                    syncConfiguredVendors();
                     refreshAll();
                 };
                 window.addEventListener(KIMI_AUTH_EVENT, onAuth);
                 return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [refreshAll]);
+            }, [refreshAll, syncConfiguredVendors, refreshKimi]);
             react.useEffect(() => {
                 initialRequested.current = false;
-                readConfigured();
-            }, [rpc]);
+                syncConfiguredVendors();
+            }, [syncConfiguredVendors]);
             // Five-minute cadence: one ticker for the card, skipped while the
             // page is hidden or a request is still in flight. A manual refresh
             // or a turn-end refresh resets the window through `refreshAll`.
@@ -654,14 +627,13 @@
             }, [refreshAll]);
             // One initialization request. A subscription is chosen only from the
             // exact provider route: an unrecognized route keeps the last vendor and
-            // never triggers a refresh, a recognized one switches exactly once.
+            // never triggers a refresh, a recognized one switches immediately.
             react.useEffect(() => {
-                const vendor = vendorForModel(modelLabel, modelProvider);
-                if (vendor !== undefined) {
+                if (modelVendor !== undefined) {
                     initialRequested.current = true;
-                    if (vendor === preferredVendor.current) return;
-                    preferredVendor.current = vendor;
-                    refreshKimi(true, vendor);
+                    if (modelVendor === preferredVendor.current && modelVendor === kimiState.vendor) return;
+                    preferredVendor.current = modelVendor;
+                    refreshKimi(true, modelVendor);
                     return;
                 }
                 if (initialRequested.current) return;
@@ -669,21 +641,7 @@
                 const initial = preferredVendor.current ?? subscriberVendor;
                 preferredVendor.current = initial;
                 refreshKimi(false, initial);
-                for (const other of configuredRef.current) {
-                    if (other !== initial) refreshKimi(false, other, { primary: false });
-                }
-            }, [modelLabel, modelProvider, subscriberVendor, refreshKimi, rpc]);
-
-            // A vendor named by the model selector is authoritative: if a stale
-            // preference (e.g. the vendor verified in the settings page) is still
-            // selected, switch back as soon as the card renders.
-            react.useEffect(() => {
-                const vendor = vendorForModel(modelLabel, modelProvider);
-                if (vendor === undefined) return;
-                if (vendor === kimiState.vendor) return;
-                preferredVendor.current = vendor;
-                refreshKimi(true, vendor);
-            }, [modelLabel, modelProvider, kimiState.vendor, refreshKimi]);
+            }, [modelVendor, subscriberVendor, kimiState.vendor, refreshKimi, rpc]);
 
             if (narrow) {
                 return react.createElement(

@@ -24,6 +24,10 @@ import {
 } from "./credentials.js";
 import { fetchSubscriptionUsage, SubscriptionUsageError } from "./usage.js";
 import { startKimiLogin, pollKimiLogin, cancelKimiLogin } from "./kimi-oauth.js";
+import { startMistralLogin, pollMistralLogin, cancelMistralLogin } from "./mistral-signin.js";
+
+const USAGE_CACHE_TTL_MS = 30_000;
+const MAX_USAGE_CACHE_ENTRIES = 24;
 
 export const ok = (value) => ({ ok: true, value });
 export const badRequest = (message) => ({
@@ -133,11 +137,12 @@ async function saveAndValidate(scope, vendor, credential, group, runtime) {
     });
 }
 
-async function linkAndValidate(scope, vendor) {
+async function linkAndValidate(scope, vendor, runtime) {
     return withVendorLock(vendor, async () => {
         await linkVendorCli(scope, vendor);
+        await runtime?.sync();
         try {
-            await validateResolved(scope, vendor, await resolveVendorCredential(scope, vendor));
+            await validateResolved(scope, vendor, await resolveVendorCredential(scope, vendor), { runtime });
         } catch {
             // Keep the CLI link so the user can repair the official login and retry.
         }
@@ -193,6 +198,35 @@ async function preferredProtocomGroup(scope, vendor, runtime, requested) {
 }
 
 export function createSubscriptionHandler(scope, runtime) {
+    const usageCache = new Map();
+    const invalidateUsage = (vendorId) => {
+        for (const key of usageCache.keys()) {
+            if (key.startsWith(`${vendorId}:`)) usageCache.delete(key);
+        }
+    };
+    const readCachedUsage = async (vendor, group, force) => {
+        const key = `${vendor.id}:${group ?? ""}`;
+        if (!force) {
+            const cached = usageCache.get(key);
+            if (cached !== undefined && Date.now() - cached.at < USAGE_CACHE_TTL_MS) {
+                return cached.value;
+            }
+        }
+        const fresh = await validateCurrent(scope, vendor, group, runtime, force);
+        if (fresh?.verified === true) {
+            if (usageCache.has(key)) usageCache.delete(key);
+            usageCache.set(key, { value: fresh, at: Date.now() });
+            while (usageCache.size > MAX_USAGE_CACHE_ENTRIES) {
+                const oldest = usageCache.keys().next().value;
+                if (oldest === undefined) break;
+                usageCache.delete(oldest);
+            }
+        } else {
+            usageCache.delete(key);
+        }
+        return fresh;
+    };
+
     return async (endpoint, payload) => {
         try {
             const input = payload !== null && typeof payload === "object" ? payload : {};
@@ -203,7 +237,7 @@ export function createSubscriptionHandler(scope, runtime) {
                 const group = vendor.id === "protocom"
                     ? await preferredProtocomGroup(scope, vendor, runtime, input.group)
                     : undefined;
-                const result = await validateCurrent(scope, vendor, group, runtime, input.force === true);
+                const result = await readCachedUsage(vendor, group, input.force === true);
                 return ok(result);
             }
             if (endpoint === "auth/status") {
@@ -216,6 +250,7 @@ export function createSubscriptionHandler(scope, runtime) {
             if (endpoint === "auth/api-key/set") {
                 const vendor = requireSubscriptionVendor(input.vendor);
                 if (!vendorSupports(vendor, "api-key")) throw new Error(`${vendor.name} 不支持订阅 API Key`);
+                invalidateUsage(vendor.id);
                 const status = await saveAndValidate(scope, vendor,
                     credentialFromInput(vendor, "api-key", input.apiKey), input.group, runtime);
                 if (status.configured && vendorAllowsAutoModelSetup(vendor)) {
@@ -233,15 +268,26 @@ export function createSubscriptionHandler(scope, runtime) {
             }
             if (endpoint === "auth/token/set") {
                 const vendor = requireSubscriptionVendor(input.vendor);
-                return ok(await saveAndValidate(scope, vendor, inputCredential(vendor, input)));
+                invalidateUsage(vendor.id);
+                const status = await saveAndValidate(scope, vendor, inputCredential(vendor, input), undefined, runtime);
+                if (status.configured && vendorAllowsAutoModelSetup(vendor)) {
+                    await runtime?.completeAuthentication(vendor.id);
+                }
+                return ok(status);
             }
             if (endpoint === "auth/cli/import") {
                 const vendor = requireSubscriptionVendor(input.vendor);
                 if (vendor.cli === undefined) throw new Error(`${vendor.name} 不支持 CLI 导入`);
-                return ok(await linkAndValidate(scope, vendor));
+                invalidateUsage(vendor.id);
+                const status = await linkAndValidate(scope, vendor, runtime);
+                if (status.configured && vendorAllowsAutoModelSetup(vendor)) {
+                    await runtime?.completeAuthentication(vendor.id);
+                }
+                return ok(status);
             }
             if (endpoint === "auth/validate") {
                 const vendor = requireSubscriptionVendor(input.vendor);
+                invalidateUsage(vendor.id);
                 const status = await validateAndReport(scope, vendor, input.group, runtime);
                 if (status.configured && vendorAllowsAutoModelSetup(vendor)) {
                     await runtime?.completeAuthentication(vendor.id, input.group);
@@ -264,23 +310,41 @@ export function createSubscriptionHandler(scope, runtime) {
             }
             if (endpoint === "auth/login/start") {
                 const vendor = requireSubscriptionVendor(input.vendor);
-                if (!vendorSupports(vendor, "device") || vendor.id !== "kimi") {
-                    throw new Error(`${vendor.name} 不支持设备授权登录`);
+                if (!vendorSupports(vendor, "device") || !["kimi", "mistral"].includes(vendor.id)) {
+                    throw new Error(`${vendor.name} 不支持授权登录`);
                 }
-                return ok(await startKimiLogin());
+                return ok(vendor.id === "mistral" ? await startMistralLogin() : await startKimiLogin());
             }
             if (endpoint === "auth/login/poll") {
                 const vendor = requireSubscriptionVendor(input.vendor);
-                if (vendor.id !== "kimi") throw new Error(`${vendor.name} 不支持设备授权登录`);
-                return withVendorLock(vendor, async () => ok(await pollKimiLogin(scope, input.id)));
+                if (!["kimi", "mistral"].includes(vendor.id)) throw new Error(`${vendor.name} 不支持授权登录`);
+                const polled = await withVendorLock(vendor, async () => (
+                    vendor.id === "mistral"
+                        ? await pollMistralLogin(scope, input.id)
+                        : await pollKimiLogin(scope, input.id)
+                ));
+                if (polled?.phase === "authenticated") {
+                    invalidateUsage(vendor.id);
+                    await runtime?.sync();
+                    try {
+                        await validateCurrent(scope, vendor, undefined, runtime, true);
+                    } catch {
+                        // Exchanged credential remains valid even if usage probe lacks org billing permission.
+                    }
+                    if (vendorAllowsAutoModelSetup(vendor)) {
+                        await runtime?.completeAuthentication(vendor.id);
+                    }
+                }
+                return ok(polled);
             }
             if (endpoint === "auth/login/cancel") {
                 const vendor = requireSubscriptionVendor(input.vendor);
-                if (vendor.id !== "kimi") throw new Error(`${vendor.name} 不支持设备授权登录`);
-                return ok(cancelKimiLogin(input.id));
+                if (!["kimi", "mistral"].includes(vendor.id)) throw new Error(`${vendor.name} 不支持授权登录`);
+                return ok(vendor.id === "mistral" ? cancelMistralLogin(input.id) : cancelKimiLogin(input.id));
             }
             if (endpoint === "auth/logout") {
                 const vendor = requireSubscriptionVendor(input.vendor);
+                invalidateUsage(vendor.id);
                 return withVendorLock(vendor, async () => {
                     await clearVendorCredential(scope, vendor);
                     await runtime?.sync();

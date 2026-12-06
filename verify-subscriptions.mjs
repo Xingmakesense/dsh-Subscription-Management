@@ -195,21 +195,29 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
         "only the group name or bucket ids prove a dedicated Argon pool");
     assert.throws(() => parseAntigravityUsage({ groups: [] }), /格式无效/);
 
-    // Mistral: monthly EQUIVALENT AMOUNT (currency), never a percentage.
+    // Mistral: monthly EQUIVALENT AMOUNT (currency), preferring the Vibe Code pool when funded.
     const mistral = parseMistralUsage({
         api_budget: { usage_percentage: 25, initial_budget: 40, currency: "usd", reset_at: "2026-11-01T00:00:00Z" },
         vibe_budget: { usage_percentage: 10, initial_budget: 20, currency: "USD", reset_at: "2026-11-01T00:00:00Z", payg_enabled: false }
     }, { plan: "Mistral Pro" });
+    assert.equal(mistral.summary.name, "Vibe Code 月度额度");
     assert.equal(mistral.summary.unit, "amount");
     assert.equal(mistral.summary.window.unit, "month");
-    assert.equal(mistral.summary.limit, 40);
-    assert.equal(mistral.summary.used, 10);
-    assert.equal(mistral.summary.remainingPercent, 75);
+    assert.equal(mistral.summary.limit, 20);
+    assert.equal(mistral.summary.used, 2);
+    assert.equal(mistral.summary.remainingPercent, 90);
     assert.equal(mistral.summary.currency, "USD");
     assert.equal(mistral.limits.length, 1);
-    assert.equal(mistral.limits[0].name, "Vibe Code 月度额度");
-    assert.equal(mistral.limits[0].remainingPercent, 90);
+    assert.equal(mistral.limits[0].name, "API 月度额度");
+    assert.equal(mistral.limits[0].remainingPercent, 75);
+    assert.equal(mistral.details.length, 2);
     assert.equal(mistral.plan, "Mistral Pro");
+    const mistralApiOnly = parseMistralUsage({
+        api_budget: { usage_percentage: 25, initial_budget: 40, currency: "usd", reset_at: "2026-11-01T00:00:00Z" },
+        vibe_budget: { usage_percentage: 0, initial_budget: 0, currency: "USD" }
+    });
+    assert.equal(mistralApiOnly.summary.name, "API 月度额度");
+    assert.equal(mistralApiOnly.summary.remainingPercent, 75);
     const vibeOnly = parseMistralUsage({ vibe_budget: { usage_percentage: 0, initial_budget: 15, currency: "EUR" } });
     assert.equal(vibeOnly.summary.name, "Vibe Code 月度额度");
     assert.equal(vibeOnly.limits.length, 0);
@@ -318,12 +326,15 @@ globalThis.fetch = async (input, init = {}) => {
     const usage = await handler("usage", { vendor: "kimi" });
     assert.equal(usage.value.verified, true);
     assert.equal(usage.value.usage.summary.remainingPercent, 60);
+    // Non-forced reads within 30s reuse cached result; force=true bypasses cache.
     kimiUsageCalls = 0;
+    await handler("usage", { vendor: "kimi" });
+    assert.equal(kimiUsageCalls, 0, "non-forced usage within TTL should reuse cache");
     await Promise.all([
-        handler("usage", { vendor: "kimi" }),
-        handler("usage", { vendor: "kimi" })
+        handler("usage", { vendor: "kimi", force: true }),
+        handler("usage", { vendor: "kimi", force: true })
     ]);
-    assert.equal(kimiUsageCalls, 1, "concurrent validation of one vendor must share its upstream request");
+    assert.equal(kimiUsageCalls, 1, "concurrent forced validation of one vendor must share its upstream request");
     const automatic = await subscriptionHandlerTest.automaticVendor(scope);
     assert.equal(automatic.id, "kimi", "the last verified vendor must be selected through the fast path");
 
@@ -387,8 +398,8 @@ globalThis.fetch = async (input, init = {}) => {
 {
     assert.deepEqual(
         SUBSCRIPTION_VENDORS.filter((vendor) => vendor.modelSetup === "auto").map((vendor) => vendor.id).sort(),
-        ["chatgpt", "claude", "clinepass", "commandcode", "opencode-go", "protocom"],
-        "auto covers the four relay families plus the two subscription-login providers this plugin mounts"
+        ["chatgpt", "claude", "clinepass", "commandcode", "mistral", "opencode-go", "protocom"],
+        "auto covers the four relay families plus Claude/ChatGPT/Mistral Vibe native providers"
     );
     // The two OAuth subscriptions own exactly the route this plugin registers,
     // so a user-installed provider of the same brand never claims their quota.
@@ -402,17 +413,18 @@ globalThis.fetch = async (input, init = {}) => {
         }
         assert.equal(vendorAllowsAutoModelSetup(vendor), vendor.modelSetup === "auto");
     }
-    assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "mistral")), false);
+    assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "mistral")), true);
     assert.equal(vendorAllowsAutoModelSetup(SUBSCRIPTION_VENDORS.find((vendor) => vendor.id === "antigravity")), false);
 
-    // Mistral quotes an equivalent monthly amount, not a percentage.
+    // Mistral quotes an equivalent monthly amount, preferring Vibe Code pool when active.
     const mistralSet = await handler("auth/api-key/set", { vendor: "mistral", apiKey: "mistral-good" });
     assert.equal(mistralSet.value.verified, true, "the billing budget verifies the Mistral key");
     const mistralUsage = await handler("usage", { vendor: "mistral" });
+    assert.equal(mistralUsage.value.usage.summary.name, "Vibe Code 月度额度");
     assert.equal(mistralUsage.value.usage.summary.unit, "amount");
     assert.equal(mistralUsage.value.usage.summary.currency, "USD");
-    assert.equal(mistralUsage.value.usage.summary.limit, 40);
-    assert.equal(mistralUsage.value.usage.summary.remainingPercent, 75);
+    assert.equal(mistralUsage.value.usage.summary.limit, 20);
+    assert.equal(mistralUsage.value.usage.summary.remainingPercent, 90);
     assert.equal(mistralUsage.value.usage.plan, "Mistral Pro");
     const mistralRejected = await handler("auth/api-key/set", { vendor: "mistral", apiKey: "mistral-bad" });
     assert.equal(mistralRejected.value.verified, false, "a rejected Mistral key must not verify");
@@ -530,6 +542,72 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(validated.value.verified, true, "device OAuth must pass a real usage validation");
     const expired = await handler("auth/login/poll", { vendor: "kimi", id: "missing-flow" });
     assert.equal(expired.value.phase, "expired");
+}
+
+// E2. Mistral PKCE browser login flow & automatic runtime setup.
+{
+    const runtimeCalls = [];
+    const mockRuntime = {
+        async sync() { runtimeCalls.push("sync"); },
+        async completeAuthentication(vendorId) { runtimeCalls.push(`complete:${vendorId}`); }
+    };
+    const mistralHandler = createHandler(ctx, scope, mockRuntime);
+    let pollStep = 0;
+    globalThis.fetch = async (input, init = {}) => {
+        const url = String(input);
+        if (url === "https://console.mistral.ai/api/vibe/sign-in") {
+            const body = JSON.parse(init.body);
+            assert.equal(body.code_challenge_method, "S256");
+            assert.ok(typeof body.code_challenge === "string" && body.code_challenge.length > 20);
+            return json({
+                process_id: "proc-1",
+                sign_in_url: "https://console.mistral.ai/codestral/cli/authenticate?id=proc-1",
+                poll_url: "https://console.mistral.ai/api/vibe/sign-in/proc-1/poll",
+                expires_at: new Date(Date.now() + 300_000).toISOString()
+            });
+        }
+        if (url === "https://console.mistral.ai/api/vibe/sign-in/proc-1/poll") {
+            pollStep += 1;
+            if (pollStep === 1) return json({ status: "pending" });
+            return json({ status: "completed", exchange_token: "ex-tok-1" });
+        }
+        if (url === "https://console.mistral.ai/api/vibe/sign-in/proc-1/exchange") {
+            const body = JSON.parse(init.body);
+            assert.equal(body.exchange_token, "ex-tok-1");
+            assert.ok(typeof body.code_verifier === "string" && body.code_verifier.length > 20);
+            return json({ api_key: "mistral-vibe-pkce-key-1234567890" });
+        }
+        if (url === "https://api.mistral.ai/v1/billing/budget") {
+            assert.equal(init.headers?.authorization, "Bearer mistral-vibe-pkce-key-1234567890");
+            return json({
+                vibe_budget: { usage_percentage: 5, initial_budget: 300, currency: "USD", reset_at: "2027-01-01T00:00:00Z" }
+            });
+        }
+        if (url === "https://api.mistral.ai/v1/billing/subscription") {
+            return json({ plan_name: "INDIVIDUAL" });
+        }
+        throw new Error(`unexpected Mistral PKCE fixture URL: ${url}`);
+    };
+
+    const started = await mistralHandler("auth/login/start", { vendor: "mistral" });
+    assert.equal(started.ok, true);
+    assert.equal(started.value.phase, "waiting_browser");
+    assert.equal(started.value.vendor, "mistral");
+    assert.ok(started.value.signInUrl.startsWith("https://console.mistral.ai/"));
+
+    const pending = await mistralHandler("auth/login/poll", { vendor: "mistral", id: started.value.id });
+    assert.equal(pending.value.phase, "waiting_browser");
+
+    const done = await mistralHandler("auth/login/poll", { vendor: "mistral", id: started.value.id });
+    assert.equal(done.value.phase, "authenticated");
+    assert.deepEqual(runtimeCalls, ["sync", "complete:mistral"]);
+    const mistralStatus = await mistralHandler("auth/status");
+    assert.equal(mistralStatus.value.vendors.mistral.verified, true);
+    assert.equal(mistralStatus.value.vendors.mistral.plan, "INDIVIDUAL");
+
+    const cancelStart = await mistralHandler("auth/login/start", { vendor: "mistral" });
+    const cancelled = await mistralHandler("auth/login/cancel", { vendor: "mistral", id: cancelStart.value.id });
+    assert.equal(cancelled.value.phase, "cancelled");
 }
 
 rmSync(root, { recursive: true, force: true });

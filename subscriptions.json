@@ -181,22 +181,28 @@
   {
     "id": "mistral",
     "name": "Mistral",
-    "plan": "Mistral Pro / Team / Enterprise",
+    "plan": "Mistral Vibe / Pro / Team",
     "methods": [
+      "device",
       "api-key"
     ],
     "usage": "mistral",
     "api": "open",
     "host": "mistral.ai",
     "consoleUrl": "https://console.mistral.ai/api-keys",
-    "authHint": "在 console.mistral.ai 左侧 API Keys 页点 Create new key（Key 只显示一次），粘贴到这里即可。额度来自官方 GET /v1/billing/budget：只有月度窗口，返回的是“等价额度”（金额 + 已用百分比），不是百分比配额；账号需要 see_org_inference_usage 权限，官方 Admin API /v1/admin/usage 仅 Enterprise 可用。",
-    "modelSetup": "manual",
+    "authHint": "支持“使用 Mistral 浏览器登录”一键换取 Vibe Key，或在 console.mistral.ai 创建 API Key 粘贴。认证成功后本插件会直接挂载原生直连 provider（mistral-subscription），零本地代理直连 api.mistral.ai，并对有 Vibe 额度的账号自动走 Vibe 额度池（不破坏缓存命中），纯 Studio API Key 保持原样不劫持。",
+    "modelSetup": "auto",
     "quotaKind": "amount",
     "providerIds": [
       "mistral",
+      "mistral-subscription",
+      "mistral-vibe",
+      "mistral-vibecode",
       "mistralai",
       "codestral",
-      "mistral-code"
+      "mistral-code",
+      "vibe",
+      "vibecode"
     ],
     "quotaSource": "official"
   },

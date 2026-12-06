@@ -105,8 +105,13 @@
             return ordered.map((slot) => ({ ...slot, bar: slot.id === outer.id }));
         }
 
+        const QUOTA_NUMBER_FORMAT = typeof Intl !== "undefined" ? new Intl.NumberFormat() : undefined;
+        const QUOTA_RESET_FORMAT = typeof Intl !== "undefined"
+            ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+            : undefined;
+
         function formatQuotaNumber(value) {
-            return new Intl.NumberFormat().format(value);
+            return QUOTA_NUMBER_FORMAT !== undefined ? QUOTA_NUMBER_FORMAT.format(value) : String(value);
         }
 
         function validQuotaNumber(value) {
@@ -130,7 +135,7 @@
             const date = new Date(value);
             if (Number.isNaN(date.getTime())) return QUOTA_UNKNOWN;
             try {
-                return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+                return QUOTA_RESET_FORMAT !== undefined ? QUOTA_RESET_FORMAT.format(date) : value;
             } catch {
                 return value;
             }

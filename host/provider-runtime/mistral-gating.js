@@ -1,0 +1,186 @@
+/**
+ * Mistral Vibe billing entitlement gating & bounded cache.
+ *
+ * Mistral routes billing according to `metadata.call_source` in the JSON body:
+ * - Accounts with `vibe_budget.initial_budget > 0` receive `metadata.call_source = "vibe_code"`
+ *   so usage draws from the Vibe subscription pool without changing any prompt prefix or
+ *   system/input blocks (preserving prompt KV cache hits).
+ * - Pure Studio / API-only accounts (`vibe_budget` missing or `initial_budget <= 0`)
+ *   never receive `metadata.call_source`, so their API billing pool is left untouched.
+ */
+import { createHash } from "node:crypto";
+
+export const ENTITLEMENT = Object.freeze({
+    VIBE: "vibe",
+    API_ONLY: "api-only",
+    UNKNOWN: "unknown"
+});
+
+export const MISTRAL_CALL_SOURCE = "vibe_code";
+export const MISTRAL_ENTITLEMENT_TTL_MS = 10 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 16;
+const BUDGET_PROBE_TIMEOUT_MS = 8_000;
+
+const entitlementCache = new Map();
+const entitlementInFlight = new Map();
+
+function keyHash(apiKey) {
+    return createHash("sha256").update(String(apiKey)).digest("hex");
+}
+
+function nonNegativeNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function budgetLimit(bucket) {
+    if (bucket === null || typeof bucket !== "object") return null;
+    return nonNegativeNumber(bucket.initial_budget);
+}
+
+function budgetUsed(bucket) {
+    if (bucket === null || typeof bucket !== "object") return null;
+    const limit = nonNegativeNumber(bucket.initial_budget);
+    const pct = nonNegativeNumber(bucket.usage_percentage);
+    if (limit === null || pct === null) return null;
+    return (limit * Math.min(100, pct)) / 100;
+}
+
+/**
+ * Derive Vibe entitlement from a `GET /v1/billing/budget` response.
+ *
+ * @param {unknown} payload
+ * @param {number} status
+ * @returns {{ state: string, vibeLimit: number | null, vibeUsed: number | null, apiLimit: number | null, currency: string | undefined }}
+ */
+export function entitlementOf(payload, status = 200) {
+    if (status === 403 || payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+        return { state: ENTITLEMENT.UNKNOWN, vibeLimit: null, vibeUsed: null, apiLimit: null, currency: undefined };
+    }
+    const vibeLimit = budgetLimit(payload.vibe_budget);
+    const apiLimit = budgetLimit(payload.api_budget);
+    const currencyRaw = payload.vibe_budget?.currency ?? payload.api_budget?.currency;
+    const currency = typeof currencyRaw === "string" && currencyRaw.trim().length > 0
+        ? currencyRaw.trim().toUpperCase()
+        : undefined;
+    if (vibeLimit !== null && vibeLimit > 0) {
+        return {
+            state: ENTITLEMENT.VIBE,
+            vibeLimit,
+            vibeUsed: budgetUsed(payload.vibe_budget),
+            apiLimit,
+            currency
+        };
+    }
+    return {
+        state: ENTITLEMENT.API_ONLY,
+        vibeLimit,
+        vibeUsed: null,
+        apiLimit,
+        currency
+    };
+}
+
+/**
+ * Whether `metadata.call_source` should be injected for a resolved entitlement state.
+ *
+ * @param {string} state
+ * @param {"inject"|"passthrough"} onUnknown
+ */
+export function shouldInjectCallSource(state, onUnknown = "inject") {
+    if (state === ENTITLEMENT.VIBE) return true;
+    if (state === ENTITLEMENT.API_ONLY) return false;
+    return onUnknown === "inject";
+}
+
+/** Remaining Vibe allowance in currency units, or `null` when unknown. */
+export function vibeRemaining(entitlement) {
+    if (entitlement?.vibeLimit === null || entitlement?.vibeUsed === null) return null;
+    if (!Number.isFinite(entitlement?.vibeLimit) || !Number.isFinite(entitlement?.vibeUsed)) return null;
+    return Math.max(0, entitlement.vibeLimit - entitlement.vibeUsed);
+}
+
+function setCachedEntitlement(hash, value, now) {
+    if (entitlementCache.has(hash)) entitlementCache.delete(hash);
+    entitlementCache.set(hash, { value, at: now });
+    while (entitlementCache.size > MAX_CACHE_ENTRIES) {
+        const oldest = entitlementCache.keys().next().value;
+        if (oldest === undefined) break;
+        entitlementCache.delete(oldest);
+    }
+}
+
+/**
+ * Record an already-fetched `/v1/billing/budget` reading so provider requests
+ * reuse it without making a second network round trip.
+ */
+export function recordMistralBudget(apiKey, payload, status = 200, now = Date.now()) {
+    const entitlement = entitlementOf(payload, status);
+    if (typeof apiKey === "string" && apiKey.length > 0 && entitlement.state !== ENTITLEMENT.UNKNOWN) {
+        setCachedEntitlement(keyHash(apiKey), entitlement, now);
+    }
+    return entitlement;
+}
+
+/**
+ * Resolve Mistral Vibe entitlement for one API key with bounded caching and
+ * single-flight deduplication. Network errors degrade to `UNKNOWN`.
+ */
+export async function resolveMistralEntitlement(
+    apiKey,
+    { baseURL = "https://api.mistral.ai", force = false, timeoutMs = BUDGET_PROBE_TIMEOUT_MS, now = Date.now() } = {}
+) {
+    if (typeof apiKey !== "string" || apiKey.length === 0) {
+        return entitlementOf(null, 0);
+    }
+    const hash = keyHash(apiKey);
+    if (!force) {
+        const cached = entitlementCache.get(hash);
+        if (cached !== undefined && now - cached.at < MISTRAL_ENTITLEMENT_TTL_MS) {
+            return cached.value;
+        }
+    }
+    const existing = entitlementInFlight.get(hash);
+    if (existing !== undefined) return existing;
+
+    const root = String(baseURL).replace(/\/+$/u, "").replace(/\/v1$/u, "");
+    const pending = (async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const response = await fetch(`${root}/v1/billing/budget`, {
+                method: "GET",
+                headers: { authorization: `Bearer ${apiKey}`, accept: "application/json" },
+                redirect: "error",
+                signal: controller.signal
+            });
+            let payload = null;
+            try {
+                payload = await response.json();
+            } catch {
+                payload = null;
+            }
+            const parsed = entitlementOf(payload, response.status);
+            if (response.ok || response.status === 403) {
+                setCachedEntitlement(hash, parsed, Date.now());
+            }
+            return parsed;
+        } catch {
+            return entitlementOf(null, 0);
+        } finally {
+            clearTimeout(timer);
+        }
+    })().finally(() => {
+        if (entitlementInFlight.get(hash) === pending) entitlementInFlight.delete(hash);
+    });
+
+    entitlementInFlight.set(hash, pending);
+    return pending;
+}
+
+export function clearMistralEntitlementCache(apiKey) {
+    if (typeof apiKey === "string" && apiKey.length > 0) {
+        entitlementCache.delete(keyHash(apiKey));
+        return;
+    }
+    entitlementCache.clear();
+}

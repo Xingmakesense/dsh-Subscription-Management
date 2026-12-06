@@ -15,6 +15,8 @@ import { subscriptionVendor, vendorAllowsAutoModelSetup } from "../subscriptions
 import { resolveVendorCredential, writeVendorCredential } from "../subscriptions/credentials.js";
 import { ensureFreshOAuth } from "../subscriptions/usage.js";
 import { OAUTH_ADAPTERS, OAUTH_FAMILIES } from "./subscription-oauth.js";
+import { clearMistralEntitlementCache } from "./mistral-gating.js";
+import { MISTRAL_SUBSCRIPTION, MistralSubscriptionAdapter } from "./mistral-subscription.js";
 
 const SETTINGS_NS = "dsh-subscription-management";
 const FAMILY_VENDORS = Object.freeze({
@@ -22,13 +24,19 @@ const FAMILY_VENDORS = Object.freeze({
     "opencode-go": "opencode-go",
     commandcode: "commandcode",
     clinepass: "clinepass",
-    // Subscription-login providers mounted by this plugin (no API key).
+    // Subscription-login & direct subscription providers mounted by this plugin.
     "claude-subscription": "claude",
-    "codex-subscription": "chatgpt"
+    "codex-subscription": "chatgpt",
+    "mistral-subscription": "mistral"
 });
 
-/** Every family this plugin mounts: the four relay families plus OAuth subscriptions. */
-export const ALL_FAMILIES = Object.freeze([...FAMILIES, ...OAUTH_FAMILIES]);
+const ADAPTER_CLASSES = new Map([
+    ...OAUTH_ADAPTERS,
+    [MISTRAL_SUBSCRIPTION.ns, MistralSubscriptionAdapter]
+]);
+
+/** Every family this plugin mounts: relay families, OAuth subscriptions, and Mistral Vibe. */
+export const ALL_FAMILIES = Object.freeze([...FAMILIES, ...OAUTH_FAMILIES, MISTRAL_SUBSCRIPTION]);
 
 /** Keep the author's wire adapter but disable retries on these routes. */
 class SubscriptionAdapter extends ProtocomAdapter {
@@ -45,7 +53,7 @@ class SubscriptionAdapter extends ProtocomAdapter {
 }
 
 function familyForProvider(provider) {
-    return FAMILIES.find((family) => family.groupOf(provider) !== undefined);
+    return ALL_FAMILIES.find((family) => family.groupOf(provider) !== undefined);
 }
 
 function familyForRequest(request, fallback) {
@@ -54,7 +62,7 @@ function familyForRequest(request, fallback) {
     if (typeof request?.baseURL === "string") {
         try {
             const origin = new URL(request.baseURL).origin;
-            const matched = FAMILIES.find((family) => family.origin === origin);
+            const matched = ALL_FAMILIES.find((family) => family.origin === origin);
             if (matched !== undefined) return matched;
         } catch {
             // The author's discovery validator reports the malformed URL.
@@ -200,9 +208,10 @@ export function installProviderRuntime(ctx, readConfig) {
             recentGroups.set(vendorId, group.key);
             return value;
         };
-        const AdapterClass = OAUTH_ADAPTERS.get(family.ns) ?? SubscriptionAdapter;
+        const AdapterClass = ADAPTER_CLASSES.get(family.ns) ?? SubscriptionAdapter;
         const adapter = new AdapterClass({
             options,
+            rawSection,
             resolveApiKey,
             resolveAttachments: () => ctx.get("attachments"),
             log: (message) => ctx.logger?.warn?.(message),
@@ -257,6 +266,7 @@ export function installProviderRuntime(ctx, readConfig) {
             const previous = secrets.get(state.family.ns) ?? new Map();
             if (sameSecretMap(previous, next)) return;
             secrets.set(state.family.ns, next);
+            if (state.family.ns === MISTRAL_SUBSCRIPTION.ns) clearMistralEntitlementCache();
             for (const key of state.family.keys) {
                 if (!next.has(key)) configuredSignatures.delete(`${state.family.ns}:${key}`);
             }
@@ -397,6 +407,15 @@ export function installProviderRuntime(ctx, readConfig) {
         const discovery = ctx.llm.registerModelDiscovery(SETTINGS_NS, async (request, signal) => {
             const state = states.get(familyForRequest(request, FAMILIES[0]).ns);
             if (state.family.listingIsMembership === false) return registryDiscovery(state.family);
+            if (state.family.ns === MISTRAL_SUBSCRIPTION.ns && !request?.apiKey && !request?.baseURL) {
+                const rows = await state.adapter.upstreamModels({ key: "mistral" }, signal);
+                return rows.map((model) => ({
+                    id: model.id,
+                    ...(model.displayName === undefined ? {} : { name: model.displayName }),
+                    ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+                    ...(model.vision === true ? { inputModalities: ["text", "image"] } : {})
+                }));
+            }
             return discoverModels(request, signal, {
                 baseURL: () => state.options().baseURL,
                 resolveApiKey: async (provider) => {

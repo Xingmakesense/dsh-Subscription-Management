@@ -60,7 +60,7 @@
 ```
 
 - 这是**等价额度**：`initial_budget` 是货币额度，`usage_percentage` 是已用百分比；剩余金额 = `initial_budget * (1 - usage_percentage/100)`。只有月度窗口，没有 5 小时或周窗口。
-- `api_budget` 在部分套餐缺省；`vibe_budget` 是 Vibe Code 额度。两者货币不一致时应视为异常，不要合并。
+- `vibe_budget` 是 Vibe Code 额度（\$300/月档），`api_budget` 是 Studio/API 额度（\$30/月档）。当 `vibe_budget.initial_budget > 0` 时，插件优先将 `vibe_budget` 作为卡片主额度，并在 `mistral-subscription` 原生直连请求体中注入 `metadata.call_source = "vibe_code"` 使其记入 Vibe 池；纯 API Key（无 `vibe_budget` 或 `initial_budget <= 0`）原样直连不注入。
 - 403 表示账号缺少 `see_org_inference_usage` 权限（Key 本身有效），插件会明确提示权限问题。
 - 官方 Admin API `GET /v1/admin/usage?month=&year=`（`x-api-key`）仅 Enterprise 可用且为 Preview，未接入。
 - 来源：`docs.mistral.ai/admin/billing-usage/subscriptions`、`docs.mistral.ai/admin/billing-usage/usage-limits`、`docs.mistral.ai/admin/admin-api/usage-metrics`；`/v1/billing/budget` 的字段与官方 `mistral-vibe` CLI 用法一致。
@@ -90,6 +90,7 @@
 |---|---|---|---|
 | `claude-subscription` | `POST https://api.anthropic.com/v1/messages?beta=true` | `Authorization: Bearer`、`anthropic-version: 2023-06-01`、`anthropic-beta: oauth-2025-04-20`、`user-agent: claude-cli/...`、`x-app: cli` | `system` 必须是块数组，且首块精确等于 `You are Claude Code, Anthropic's official CLI for Claude.`（Sonnet/Opus 强制、Haiku 豁免）；不得同时发 `x-api-key` |
 | `codex-subscription` | `POST https://chatgpt.com/backend-api/codex/responses` | `Authorization: Bearer`、`chatgpt-account-id`、`OpenAI-Beta: responses=experimental`、`originator: codex_cli_rs`、`session_id` | body 需要 `store:false`、`stream:true`、`tool_choice:auto`、`parallel_tool_calls:true`、`include:["reasoning.encrypted_content"]`；模型由后端下发，本插件用静态 registry 兜底 |
+| `mistral-subscription` | `POST https://api.mistral.ai/v1/responses`（或 `/v1/chat/completions`） | `Authorization: Bearer`、`x-affinity` | 直连无需本地网关；仅对 `vibe_budget.initial_budget > 0` 账号注入 `metadata.call_source: "vibe_code"`，不改动系统提示词与消息前缀 |
 
 模型目录（registry）与上下文档位见 `host/provider-runtime/subscription-oauth.js`；额度查询仍走各自原有的 usage 接口。
 

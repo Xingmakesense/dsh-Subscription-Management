@@ -6,6 +6,7 @@ import { subscriptionVendor } from "./catalog.js";
 const KIMI_OAUTH_HOST = "https://auth.kimi.com";
 const KIMI_OAUTH_CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const MAX_FLOWS = 16;
 const flows = new Map();
 
 function nonEmpty(value) {
@@ -39,6 +40,11 @@ function terminalFlow(id, phase) {
 function pruneFlows(now = Date.now()) {
     for (const [id, flow] of flows) {
         if (flow.expiresAt <= now || flow.cancelled === true) flows.delete(id);
+    }
+    while (flows.size >= MAX_FLOWS) {
+        const oldest = flows.keys().next().value;
+        if (oldest === undefined) break;
+        flows.delete(oldest);
     }
 }
 

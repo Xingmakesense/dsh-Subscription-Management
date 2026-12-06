@@ -209,22 +209,28 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
   {
     "id": "mistral",
     "name": "Mistral",
-    "plan": "Mistral Pro / Team / Enterprise",
+    "plan": "Mistral Vibe / Pro / Team",
     "methods": [
+      "device",
       "api-key"
     ],
     "usage": "mistral",
     "api": "open",
     "host": "mistral.ai",
     "consoleUrl": "https://console.mistral.ai/api-keys",
-    "authHint": "在 console.mistral.ai 左侧 API Keys 页点 Create new key（Key 只显示一次），粘贴到这里即可。额度来自官方 GET /v1/billing/budget：只有月度窗口，返回的是“等价额度”（金额 + 已用百分比），不是百分比配额；账号需要 see_org_inference_usage 权限，官方 Admin API /v1/admin/usage 仅 Enterprise 可用。",
-    "modelSetup": "manual",
+    "authHint": "支持“使用 Mistral 浏览器登录”一键换取 Vibe Key，或在 console.mistral.ai 创建 API Key 粘贴。认证成功后本插件会直接挂载原生直连 provider（mistral-subscription），零本地代理直连 api.mistral.ai，并对有 Vibe 额度的账号自动走 Vibe 额度池（不破坏缓存命中），纯 Studio API Key 保持原样不劫持。",
+    "modelSetup": "auto",
     "quotaKind": "amount",
     "providerIds": [
       "mistral",
+      "mistral-subscription",
+      "mistral-vibe",
+      "mistral-vibecode",
       "mistralai",
       "codestral",
-      "mistral-code"
+      "mistral-code",
+      "vibe",
+      "vibecode"
     ],
     "quotaSource": "official"
   },
@@ -503,6 +509,232 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
         //#endregion
 
+        //#region client/vendor-match.js
+// Precomputed vendor indices, provider/host matching, and DSH active model selection.
+        const VENDOR_ORDER_INDEX = new Map(SUBSCRIPTION_VENDORS.map((vendor, index) => [vendor.id, index]));
+
+        function buildRouteIds(vendor) {
+            const explicit = Array.isArray(vendor?.providerIds) ? vendor.providerIds
+                : Array.isArray(vendor?.modelAliases) ? vendor.modelAliases : [];
+            return [...new Set([vendor?.id, ...explicit]
+                .filter((id) => typeof id === "string" && id.trim().length > 0)
+                .map((id) => id.trim().toLowerCase()))];
+        }
+
+        const VENDOR_ROUTE_IDS = new Map(
+            SUBSCRIPTION_VENDORS.map((vendor) => [vendor.id, buildRouteIds(vendor)])
+        );
+
+        // Unambiguous API hosts only. Shared consumer platforms (google.com,
+        // claude.ai, chatgpt.com) are omitted so standard API-key providers
+        // never hijack OAuth subscription quotas.
+        const AMBIGUOUS_HOSTS = new Set(["google.com", "claude.ai", "chatgpt.com"]);
+        const VENDOR_BY_HOST = new Map();
+        for (const vendor of SUBSCRIPTION_VENDORS) {
+            if (typeof vendor.host === "string" && vendor.host.length > 0) {
+                const host = vendor.host.trim().toLowerCase();
+                if (!AMBIGUOUS_HOSTS.has(host)) VENDOR_BY_HOST.set(host, vendor.id);
+            }
+        }
+
+        /**
+         * The exact DSH provider routes a subscription owns.
+         *
+         * Uses precomputed lowercase route lists for catalog vendors and falls
+         * back to dynamic normalization for ad-hoc test objects.
+         */
+        function providerRouteIds(vendor) {
+            if (vendor?.id !== undefined && VENDOR_ROUTE_IDS.has(vendor.id)) {
+                return VENDOR_ROUTE_IDS.get(vendor.id);
+            }
+            return buildRouteIds(vendor);
+        }
+
+        /**
+         * Split a provider identifier or display name into lowercase words,
+         * handling hyphens, underscores, spaces, and camelCase boundaries
+         * while preserving dots inside domain ids like `z.ai`.
+         */
+        function providerWords(provider) {
+            if (typeof provider !== "string") return [];
+            return provider
+                .trim()
+                .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+                .toLowerCase()
+                .split(/[^a-z0-9.]+/u)
+                .map((word) => word.replace(/^\.+|\.+$/gu, ""))
+                .filter((word) => word.length > 0);
+        }
+
+        /** Match an unambiguous vendor endpoint hostname (e.g. `https://api.mistral.ai/v1` -> `mistral`). */
+        function vendorForHost(baseURL) {
+            if (typeof baseURL !== "string" || baseURL.trim().length === 0) return undefined;
+            let host;
+            try {
+                const url = new URL(baseURL.trim());
+                if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+                host = url.hostname.toLowerCase();
+            } catch {
+                return undefined;
+            }
+            for (const [vendorHost, vendorId] of VENDOR_BY_HOST) {
+                if (host === vendorHost || host.endsWith(`.${vendorHost}`)) return vendorId;
+            }
+            return undefined;
+        }
+
+        function vendorForExactProvider(provider) {
+            const route = typeof provider === "string" ? provider.trim().toLowerCase() : "";
+            if (route.length === 0) return undefined;
+            return SUBSCRIPTION_VENDORS.find((vendor) => providerRouteIds(vendor).includes(route))?.id;
+        }
+
+        function vendorForProviderWords(provider) {
+            const words = providerWords(provider);
+            if (words.length === 0) return undefined;
+            return SUBSCRIPTION_VENDORS.find((vendor) =>
+                providerRouteIds(vendor).some((id) => words.includes(id)))?.id;
+        }
+
+        /**
+         * Which subscription vendor owns a provider route.
+         *
+         * Only the **provider** (id, display name, or unambiguous endpoint host)
+         * is evidence — never the model name. Exact id matches win first, then
+         * word-level matches (including camelCase like `mistralApi`), then
+         * optional provider metadata (`baseURL`, `displayName`).
+         */
+        function vendorForProvider(provider, meta) {
+            const exact = vendorForExactProvider(provider);
+            if (exact !== undefined) return exact;
+            const byWords = vendorForProviderWords(provider);
+            if (byWords !== undefined) return byWords;
+            if (meta !== null && typeof meta === "object") {
+                const byHost = vendorForHost(meta.baseURL ?? meta.baseUrl ?? meta.url);
+                if (byHost !== undefined) return byHost;
+                const displayName = meta.displayName ?? meta.name;
+                if (typeof displayName === "string" && displayName.trim().length > 0) {
+                    const byName = vendorForExactProvider(displayName) ?? vendorForProviderWords(displayName);
+                    if (byName !== undefined) return byName;
+                }
+            }
+            return undefined;
+        }
+
+        /** Which subscription vendor the selected model belongs to, if any. */
+        function vendorForModel(model, provider, meta) {
+            if (typeof provider === "string" && provider.trim().length > 0) {
+                return vendorForProvider(provider, meta);
+            }
+            if (meta !== null && typeof meta === "object") {
+                const byHost = vendorForHost(meta.baseURL ?? meta.baseUrl ?? meta.url);
+                if (byHost !== undefined) return byHost;
+            }
+            // Without a provider field, only an exact provider route matches;
+            // bare model names like `mistral-large-4` or `glm-4.6` never match.
+            return vendorForExactProvider(model);
+        }
+
+        /** Active session id from DSH's session store snapshot. */
+        function activeSessionIdOf(state) {
+            const explicit = state?.activeSessionId ?? state?.selectedSessionId ?? state?.currentSessionId;
+            if (typeof explicit === "string" && explicit.length > 0) return explicit;
+            const sessions = Object.values(state?.byId ?? {});
+            const current = sessions.find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
+                ?? sessions.find((session) => session?.active === true || session?.focused === true)
+                ?? sessions.find((session) => session?.id !== undefined && session?.running === true);
+            return current?.id;
+        }
+
+        function unwrapRawSelection(raw) {
+            if (raw === undefined || raw === null) return undefined;
+            if (typeof raw === "string") return raw;
+            if (typeof raw !== "object") return undefined;
+            for (const key of ["next", "current", "effective", "selected", "active", "value"]) {
+                if (raw[key] !== undefined && raw[key] !== null) return unwrapRawSelection(raw[key]);
+            }
+            return raw;
+        }
+
+        function normalizeSelectionObject(selection, groups) {
+            if (selection === undefined || selection === null) return undefined;
+            if (typeof selection === "string") {
+                const trimmed = selection.trim();
+                return trimmed.length > 0 ? { model: trimmed } : undefined;
+            }
+            if (typeof selection !== "object") return undefined;
+            const model = selection.model ?? selection.modelId ?? selection.id;
+            const provider = selection.provider ?? selection.providerId ?? selection.directory ?? selection.vendor;
+            const hasModel = typeof model === "string" && model.trim().length > 0;
+            const hasProvider = typeof provider === "string" && provider.trim().length > 0;
+            if (!hasModel && !hasProvider) return undefined;
+
+            let providerMeta;
+            const inlineUrl = selection.baseURL ?? selection.baseUrl;
+            const inlineName = selection.providerName ?? selection.displayName;
+            if (typeof inlineUrl === "string" || typeof inlineName === "string") {
+                providerMeta = {
+                    ...(typeof inlineUrl === "string" ? { baseURL: inlineUrl } : {}),
+                    ...(typeof inlineName === "string" ? { displayName: inlineName } : {})
+                };
+            } else if (hasProvider && Array.isArray(groups)) {
+                const group = groups.find((entry) => entry?.id === provider);
+                if (group !== null && typeof group === "object") {
+                    const groupUrl = group.baseURL ?? group.baseUrl;
+                    const groupName = group.displayName ?? group.name;
+                    if (typeof groupUrl === "string" || typeof groupName === "string") {
+                        providerMeta = {
+                            ...(typeof groupUrl === "string" ? { baseURL: groupUrl } : {}),
+                            ...(typeof groupName === "string" ? { displayName: groupName } : {})
+                        };
+                    }
+                }
+            }
+
+            return {
+                ...(hasProvider ? { provider: provider.trim() } : {}),
+                ...(hasModel ? { model: model.trim() } : {}),
+                ...(providerMeta === undefined ? {} : { providerMeta })
+            };
+        }
+
+        /** Current session's model selection, merging session store and modelDirectories snapshot. */
+        function activeModelSelection(state, directorySnapshot) {
+            const sessionId = activeSessionIdOf(state);
+            const session = sessionId === undefined ? undefined : state?.byId?.[sessionId];
+            const values = sessionId === undefined ? undefined : state?.projectionsBySession?.[sessionId]?.values;
+            const rawSession = unwrapRawSelection(
+                values?.modelSelection
+                ?? session?.modelSelection
+                ?? state?.modelSelection
+                ?? state?.defaultModelSelection
+            );
+            const groups = Array.isArray(directorySnapshot?.groups) ? directorySnapshot.groups : undefined;
+            const fromSession = normalizeSelectionObject(rawSession, groups);
+            const fromDirectory = normalizeSelectionObject(unwrapRawSelection(directorySnapshot?.current), groups);
+            if (fromDirectory?.provider !== undefined) {
+                return fromSession?.provider !== undefined && fromSession.provider === fromDirectory.provider
+                    ? { ...fromDirectory, ...fromSession, providerMeta: fromSession.providerMeta ?? fromDirectory.providerMeta }
+                    : fromDirectory;
+            }
+            return fromSession;
+        }
+
+        /** Display label for the selected model. */
+        function activeModelLabel(state, directorySnapshot) {
+            const selection = activeModelSelection(state, directorySnapshot);
+            if (selection === undefined) return undefined;
+            return [selection.provider, selection.model]
+                .filter((part) => typeof part === "string" && part.length > 0)
+                .join(" ") || undefined;
+        }
+
+        /** Exact DSH provider route of the selected model; the primary vendor signal. */
+        function activeModelProvider(state, directorySnapshot) {
+            return activeModelSelection(state, directorySnapshot)?.provider;
+        }
+        //#endregion
+
         //#region client/quota.js
 // Kimi subscription quota. Data comes directly from this plugin's Host
         // route, which owns the Kimi usage request. No sibling plugin RPC is used.
@@ -611,8 +843,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             return ordered.map((slot) => ({ ...slot, bar: slot.id === outer.id }));
         }
 
+        const QUOTA_NUMBER_FORMAT = typeof Intl !== "undefined" ? new Intl.NumberFormat() : undefined;
+        const QUOTA_RESET_FORMAT = typeof Intl !== "undefined"
+            ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+            : undefined;
+
         function formatQuotaNumber(value) {
-            return new Intl.NumberFormat().format(value);
+            return QUOTA_NUMBER_FORMAT !== undefined ? QUOTA_NUMBER_FORMAT.format(value) : String(value);
         }
 
         function validQuotaNumber(value) {
@@ -636,7 +873,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const date = new Date(value);
             if (Number.isNaN(date.getTime())) return QUOTA_UNKNOWN;
             try {
-                return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+                return QUOTA_RESET_FORMAT !== undefined ? QUOTA_RESET_FORMAT.format(date) : value;
             } catch {
                 return value;
             }
@@ -968,6 +1205,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         //#region client/balance-card.js
 // Sidebar card: subscription quota above, DeepSeek balance/today below.
         const DEEPSEEK_FALLBACK_CURRENCY = "CNY";
+        const CURRENCY_FORMATTERS = new Map();
+        const EMPTY_CONFIGURED_LIST = Object.freeze([]);
 
         function formatQuotaPercent(percent) {
             return Number.isFinite(percent) ? `${Math.round(Math.max(0, Math.min(100, percent)))}%` : "—";
@@ -977,7 +1216,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             if (!Number.isFinite(amount)) return undefined;
             const code = typeof currency === "string" && currency.length > 0 ? currency : DEEPSEEK_FALLBACK_CURRENCY;
             try {
-                return new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(amount);
+                let formatter = CURRENCY_FORMATTERS.get(code);
+                if (formatter === undefined) {
+                    formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: code });
+                    CURRENCY_FORMATTERS.set(code, formatter);
+                }
+                return formatter.format(amount);
             } catch {
                 return `${formatQuotaNumber(amount)} ${code}`;
             }
@@ -996,68 +1240,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
         function subscriptionVendorName(vendor) {
             if (typeof vendor !== "string" || vendor.length === 0) return "订阅";
-            const known = SUBSCRIPTION_VENDORS.find((item) => item.id === vendor);
+            const known = VENDOR_BY_ID.get(vendor);
             return known?.name ?? vendor.charAt(0).toUpperCase() + vendor.slice(1);
-        }
-
-        /**
-         * The exact DSH provider routes a subscription owns.
-         *
-         * The catalog lists them explicitly; a vendor id is always its own
-         * route. Legacy catalogs used `modelAliases` for the same purpose.
-         */
-        function providerRouteIds(vendor) {
-            const explicit = Array.isArray(vendor?.providerIds) ? vendor.providerIds
-                : Array.isArray(vendor?.modelAliases) ? vendor.modelAliases : [];
-            return [vendor?.id, ...explicit]
-                .filter((id) => typeof id === "string" && id.trim().length > 0)
-                .map((id) => id.trim().toLowerCase());
-        }
-
-        /**
-         * The words a provider id is built from.
-         *
-         * Deployments name the same subscription differently (`mistral`,
-         * `mistral-vibecode`, `z.ai`, `zai-glm`, `google-gemini`), so the route is
-         * also matched word by word. Dots stay inside a word because "z.ai" is a
-         * provider id, not the word "z".
-         */
-        function providerWords(provider) {
-            if (typeof provider !== "string") return [];
-            return provider
-                .trim()
-                .toLowerCase()
-                .split(/[^a-z0-9.]+/u)
-                .map((word) => word.replace(/^\.+|\.+$/gu, ""))
-                .filter((word) => word.length > 0);
-        }
-
-        /**
-         * Which subscription vendor owns a provider route.
-         *
-         * Only the **provider** is evidence — never the model name: a relay that
-         * happens to serve `glm-4.6` is not the Z.ai subscription. The whole route
-         * is matched first, then each word of it, so `mistral-vibecode` still
-         * resolves to Mistral without any per-deployment hard-coding.
-         */
-        function vendorForProvider(provider) {
-            const route = typeof provider === "string" ? provider.trim().toLowerCase() : "";
-            if (route.length === 0) return undefined;
-            const exact = SUBSCRIPTION_VENDORS.find((vendor) => providerRouteIds(vendor).includes(route));
-            if (exact !== undefined) return exact.id;
-            const words = providerWords(provider);
-            if (words.length === 0) return undefined;
-            const matched = SUBSCRIPTION_VENDORS.find((vendor) =>
-                providerRouteIds(vendor).some((id) => words.includes(id)));
-            return matched?.id;
-        }
-
-        /** Which subscription vendor the selected model belongs to, if any. */
-        function vendorForModel(model, provider) {
-            if (typeof provider === "string" && provider.trim().length > 0) return vendorForProvider(provider);
-            // Without a provider field the label is the only evidence available;
-            // it still has to name a provider route, never a bare model id.
-            return vendorForProvider(model);
         }
 
         /**
@@ -1109,10 +1293,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     .map((vendor) => vendor.id)
                 : [];
             const ids = [...new Set([...loaded, ...list])];
-            return ids.sort((left, right) => {
-                const order = SUBSCRIPTION_VENDORS.map((vendor) => vendor.id);
-                return order.indexOf(left) - order.indexOf(right);
-            });
+            return ids.sort((left, right) =>
+                (VENDOR_ORDER_INDEX.get(left) ?? 999) - (VENDOR_ORDER_INDEX.get(right) ?? 999));
         }
 
         /** Vendor list + per-vendor usage rows + the vendors still without data. */
@@ -1471,38 +1653,28 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 percent);
         }
 
-        /** Current session's model selection, split into provider and model. */
-        function activeModelSelection(state) {
-            const sessions = state?.byId ?? {};
-            const current = Object.values(sessions).find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
-                ?? Object.values(sessions).find((session) => session?.id !== undefined && session?.running === true);
-            if (current === undefined) return undefined;
-            const values = state?.projectionsBySession?.[current.id]?.values ?? {};
-            const selection = values.modelSelection?.next ?? values.modelSelection;
-            if (typeof selection === "string") return { model: selection };
-            const model = selection?.model ?? selection?.modelId ?? selection?.id;
-            const provider = selection?.provider ?? selection?.providerId ?? selection?.directory ?? selection?.vendor;
-            const hasModel = typeof model === "string" && model.length > 0;
-            const hasProvider = typeof provider === "string" && provider.length > 0;
-            if (!hasModel && !hasProvider) return undefined;
-            return {
-                ...(hasProvider ? { provider } : {}),
-                ...(hasModel ? { model } : {})
-            };
-        }
-
-        /** Display label for the selected model. */
-        function activeModelLabel(state) {
-            const selection = activeModelSelection(state);
-            if (selection === undefined) return undefined;
-            return [selection.provider, selection.model]
-                .filter((part) => typeof part === "string" && part.length > 0)
-                .join(" ") || undefined;
-        }
-
-        /** Exact DSH provider route of the selected model; the only vendor signal. */
-        function activeModelProvider(state) {
-            return activeModelSelection(state)?.provider;
+        function useDirectorySnapshot(directory) {
+            const read = () => (directory !== undefined && typeof directory.getSnapshot === "function"
+                ? directory.getSnapshot()
+                : undefined);
+            const [snapshot, setSnapshot] = react.useState(read);
+            const loadedDirectories = react.useRef(new WeakSet());
+            react.useEffect(() => {
+                const current = read();
+                setSnapshot(current);
+                if (directory === undefined) return undefined;
+                if (typeof directory.load === "function" && !loadedDirectories.current.has(directory)) {
+                    loadedDirectories.current.add(directory);
+                    if (current?.current === undefined || !Array.isArray(current?.groups) || current.groups.length === 0) {
+                        void directory.load().catch(() => {});
+                    }
+                }
+                if (typeof directory.subscribe !== "function") return undefined;
+                return directory.subscribe(() => {
+                    setSnapshot(read());
+                });
+            }, [directory]);
+            return snapshot;
         }
 
         /**
@@ -1530,9 +1702,10 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             return now - lastAt >= intervalMs;
         }
 
-        function BalanceCard({ rpc, wide, useSessions }) {
+        function BalanceCard({ rpc, wide, useSessions, modelDirectories }) {
             const [kimiState, refreshKimi] = useQuotaController(rpc, { autoStart: false });
             const [deepState, refreshDeep] = useDeepSeekController(rpc);
+            const [configuredVendors, setConfiguredVendors] = react.useState(EMPTY_CONFIGURED_LIST);
             const narrow = wide === false;
             const preferredVendor = react.useRef(undefined);
             const initialRequested = react.useRef(false);
@@ -1542,6 +1715,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const lastRefreshAt = react.useRef(Date.now());
             const busyRef = react.useRef(busy);
             busyRef.current = busy;
+            const configuredRef = react.useRef(configuredVendors);
+            configuredRef.current = configuredVendors;
             const refreshAll = react.useCallback(() => {
                 lastRefreshAt.current = Date.now();
                 // The selected vendor is the only primary read; the rest only
@@ -1554,26 +1729,60 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, [refreshKimi, refreshDeep]);
             const sessionsHook = typeof useSessions === "function" ? useSessions : useNoSessions;
             const runningIds = sessionsHook(runningSessionIds);
-            const modelLabel = sessionsHook(activeModelLabel);
-            const modelProvider = sessionsHook(activeModelProvider);
-            // Every configured vendor is read once, so the card can list them all.
-            const configuredVendors = react.useMemo(() => vendorOrder(readStoredList(SUBSCRIPTION_HIDDEN_KEY)), []);
-            const configuredRef = react.useRef(configuredVendors);
-            configuredRef.current = configuredVendors;
-            const requested = react.useRef(new Set());
-            // The model-linked vendor wins over the "just verified" convenience:
-            // the card follows the model selector whenever it can name a vendor.
+            const activeSessionId = sessionsHook(activeSessionIdOf);
+            const directory = react.useMemo(() => {
+                if (modelDirectories === undefined || typeof modelDirectories?.directoryFor !== "function") return undefined;
+                try {
+                    return modelDirectories.directoryFor(activeSessionId);
+                } catch {
+                    return undefined;
+                }
+            }, [modelDirectories, activeSessionId]);
+            const directorySnapshot = useDirectorySnapshot(directory);
+            const sessionSelection = sessionsHook((state) => {
+                const selection = activeModelSelection(state, directorySnapshot);
+                if (selection === undefined) return "";
+                return JSON.stringify(selection);
+            });
+            const resolvedSelection = react.useMemo(() => {
+                if (typeof sessionSelection === "string" && sessionSelection.length > 0) {
+                    try {
+                        return JSON.parse(sessionSelection);
+                    } catch {
+                        // fall through to directory snapshot
+                    }
+                }
+                return activeModelSelection(undefined, directorySnapshot);
+            }, [sessionSelection, directorySnapshot]);
+            const modelProvider = resolvedSelection?.provider;
+            const modelMeta = resolvedSelection?.providerMeta;
+            const modelLabel = [resolvedSelection?.provider, resolvedSelection?.model]
+                .filter((part) => typeof part === "string" && part.length > 0)
+                .join(" ") || undefined;
+            const modelVendor = vendorForModel(modelLabel, modelProvider, modelMeta);
             const modelVendorRef = react.useRef(undefined);
-            modelVendorRef.current = vendorForModel(modelLabel, modelProvider);
-            // A background read only fills that vendor's entry for the hover text.
-            const readVendor = (vendor, force) => {
-                if (typeof vendor !== "string" || vendor.length === 0) return;
-                requested.current.add(vendor);
-                refreshKimi(force, vendor, { primary: false });
-            };
-            const readConfigured = () => {
-                for (const vendor of configuredRef.current) readVendor(vendor, false);
-            };
+            modelVendorRef.current = modelVendor;
+
+            const syncConfiguredVendors = react.useCallback(() => {
+                if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
+                void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
+                    .then(unwrapKimiRpc)
+                    .then((status) => {
+                        const vendors = status?.vendors;
+                        if (vendors === null || typeof vendors !== "object") return;
+                        const hidden = readStoredList(SUBSCRIPTION_HIDDEN_KEY);
+                        const activeList = vendorOrder(hidden).filter((id) =>
+                            vendors[id]?.configured === true && vendors[id]?.needsReconnect !== true);
+                        setConfiguredVendors(activeList);
+                        for (const vendor of activeList) {
+                            if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
+                                refreshKimi(false, vendor, { primary: false });
+                            }
+                        }
+                    })
+                    .catch(() => {});
+            }, [rpc, refreshKimi]);
+
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
             const view = balanceCardView(kimiState, deepState, modelLabel, Object.fromEntries(
@@ -1598,15 +1807,16 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         preferredVendor.current = active;
                         refreshKimi(true, active);
                     }
+                    syncConfiguredVendors();
                     refreshAll();
                 };
                 window.addEventListener(KIMI_AUTH_EVENT, onAuth);
                 return () => window.removeEventListener(KIMI_AUTH_EVENT, onAuth);
-            }, [refreshAll]);
+            }, [refreshAll, syncConfiguredVendors, refreshKimi]);
             react.useEffect(() => {
                 initialRequested.current = false;
-                readConfigured();
-            }, [rpc]);
+                syncConfiguredVendors();
+            }, [syncConfiguredVendors]);
             // Five-minute cadence: one ticker for the card, skipped while the
             // page is hidden or a request is still in flight. A manual refresh
             // or a turn-end refresh resets the window through `refreshAll`.
@@ -1622,14 +1832,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             }, [refreshAll]);
             // One initialization request. A subscription is chosen only from the
             // exact provider route: an unrecognized route keeps the last vendor and
-            // never triggers a refresh, a recognized one switches exactly once.
+            // never triggers a refresh, a recognized one switches immediately.
             react.useEffect(() => {
-                const vendor = vendorForModel(modelLabel, modelProvider);
-                if (vendor !== undefined) {
+                if (modelVendor !== undefined) {
                     initialRequested.current = true;
-                    if (vendor === preferredVendor.current) return;
-                    preferredVendor.current = vendor;
-                    refreshKimi(true, vendor);
+                    if (modelVendor === preferredVendor.current && modelVendor === kimiState.vendor) return;
+                    preferredVendor.current = modelVendor;
+                    refreshKimi(true, modelVendor);
                     return;
                 }
                 if (initialRequested.current) return;
@@ -1637,21 +1846,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const initial = preferredVendor.current ?? subscriberVendor;
                 preferredVendor.current = initial;
                 refreshKimi(false, initial);
-                for (const other of configuredRef.current) {
-                    if (other !== initial) refreshKimi(false, other, { primary: false });
-                }
-            }, [modelLabel, modelProvider, subscriberVendor, refreshKimi, rpc]);
-
-            // A vendor named by the model selector is authoritative: if a stale
-            // preference (e.g. the vendor verified in the settings page) is still
-            // selected, switch back as soon as the card renders.
-            react.useEffect(() => {
-                const vendor = vendorForModel(modelLabel, modelProvider);
-                if (vendor === undefined) return;
-                if (vendor === kimiState.vendor) return;
-                preferredVendor.current = vendor;
-                refreshKimi(true, vendor);
-            }, [modelLabel, modelProvider, kimiState.vendor, refreshKimi]);
+            }, [modelVendor, subscriberVendor, kimiState.vendor, refreshKimi, rpc]);
 
             if (narrow) {
                 return react.createElement(
@@ -2265,8 +2460,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const group = vendor.groups?.find((entry) => entry.id === summary?.group)
                     ?? vendor.groups?.find((entry) => entry.id === account?.group);
                 const plan = usage?.plan ?? account?.plan ?? group?.plan ?? vendor.plan;
-                const loginUrl = safeVendorLoginUrl(flow?.deviceCode?.verificationUri, vendor);
+                const loginUrl = safeVendorLoginUrl(flow?.signInUrl ?? flow?.deviceCode?.verificationUri, vendor);
                 const isFlow = flow?.vendor === vendor.id && !TERMINAL_AUTH_PHASES.has(flow.phase);
+                const isBrowserLogin = vendor.id === "mistral";
                 const actions = [];
                 if (account?.configured) {
                     actions.push(react.createElement("button", {
@@ -2291,7 +2487,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     actions.push(react.createElement("button", {
                         key: "device", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined || isFlow,
                         onClick: () => startDevice(vendor)
-                    }, isFlow ? "等待设备授权…" : "使用账号设备登录"));
+                    }, isBrowserLogin
+                        ? (isFlow ? "等待浏览器授权…" : "使用 Mistral 浏览器登录")
+                        : (isFlow ? "等待设备授权…" : "使用账号设备登录")));
                 }
                 const consoleUrl = safeVendorLoginUrl(vendor.consoleUrl, vendor);
                 if (consoleUrl) {
@@ -2347,9 +2545,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         vendor.groups.map((entry) => react.createElement("span", { className: "dsh-uak-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
                     isFlow ? react.createElement("div", { className: "dsh-uak-authForm" },
-                        react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
-                        react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode?.userCode ?? "—"),
-                        loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, "打开登录页") : null,
+                        flow.deviceCode?.userCode
+                            ? react.createElement(react.Fragment, null,
+                                react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
+                                react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode.userCode))
+                            : react.createElement("span", { className: "dsh-uak-authHint" }, "请在浏览器打开授权链接并同意登录："),
+                        loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, isBrowserLogin ? "打开 Mistral 登录页" : "打开登录页") : null,
                         react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
                     vendorSupports(vendor, "oauth") ? secretPanel(vendor, "oauth") : null,
                     vendorSupports(vendor, "session") ? secretPanel(vendor, "session") : null,
@@ -2439,7 +2640,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
             return react.createElement("section", { className: "dsh-uak-auth", "data-dsh-plugin": name },
                 react.createElement("div", { className: "dsh-uak-nativeGuide" },
-                    "本插件只做订阅认证与额度展示，不会替 API Key 类订阅改写模型设置。官方订阅（Kimi Code、Mistral、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）请先在自己的控制台创建“走订阅的 API Key”，然后到 DSH 设置 → 模型 自行添加模型。订阅登录类（Claude、ChatGPT / Codex）由本插件直接挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务——这两组会在认证后自动启用对应 provider 分组。"),
+                    "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
                 react.createElement("div", { className: "dsh-uak-authHead" },
                     react.createElement("h2", null, "订阅认证"),
                     react.createElement("div", { className: "dsh-uak-authForm" },
@@ -2500,12 +2701,14 @@ const BALANCE_SLOT = "sidebar.footer.action";
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
+                    const modelDirectories = scope.get("modelDirectories")
+                        ?? (typeof ctx.get === "function" ? ctx.get("modelDirectories") : undefined);
                     if (disposeBalance === undefined) {
                         disposeBalance = slots.inject(BALANCE_SLOT, () => slots.register({
                             name: BALANCE_SLOT,
                             id: "dsh-subscription-management-balance",
                             order: 90,
-                            inject: (wide) => ({ rpc, wide })
+                            inject: (wide) => (modelDirectories === undefined ? { rpc, wide } : { rpc, wide, modelDirectories })
                         }, BalanceCard));
                     }
                     if (disposeAuth === undefined) {
@@ -2581,12 +2784,15 @@ const BALANCE_SLOT = "sidebar.footer.action";
                 SUBSCRIPTION_VENDORS,
                 vendorForModel,
                 vendorForProvider,
+                vendorForHost,
+                providerWords,
                 vendorEntries,
                 activeVendors,
                 mergeUsageCache,
                 providerRouteIds,
                 vendorUsesConsoleApiKey,
                 providerNeedsManualModelSetup,
+                activeSessionIdOf,
                 activeModelLabel,
                 activeModelSelection,
                 activeModelProvider,

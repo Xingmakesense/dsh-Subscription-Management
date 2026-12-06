@@ -549,8 +549,9 @@
                 const group = vendor.groups?.find((entry) => entry.id === summary?.group)
                     ?? vendor.groups?.find((entry) => entry.id === account?.group);
                 const plan = usage?.plan ?? account?.plan ?? group?.plan ?? vendor.plan;
-                const loginUrl = safeVendorLoginUrl(flow?.deviceCode?.verificationUri, vendor);
+                const loginUrl = safeVendorLoginUrl(flow?.signInUrl ?? flow?.deviceCode?.verificationUri, vendor);
                 const isFlow = flow?.vendor === vendor.id && !TERMINAL_AUTH_PHASES.has(flow.phase);
+                const isBrowserLogin = vendor.id === "mistral";
                 const actions = [];
                 if (account?.configured) {
                     actions.push(react.createElement("button", {
@@ -575,7 +576,9 @@
                     actions.push(react.createElement("button", {
                         key: "device", type: "button", className: "dsh-uak-authButton", disabled: busyVendor !== undefined || isFlow,
                         onClick: () => startDevice(vendor)
-                    }, isFlow ? "等待设备授权…" : "使用账号设备登录"));
+                    }, isBrowserLogin
+                        ? (isFlow ? "等待浏览器授权…" : "使用 Mistral 浏览器登录")
+                        : (isFlow ? "等待设备授权…" : "使用账号设备登录")));
                 }
                 const consoleUrl = safeVendorLoginUrl(vendor.consoleUrl, vendor);
                 if (consoleUrl) {
@@ -631,9 +634,12 @@
                         vendor.groups.map((entry) => react.createElement("span", { className: "dsh-uak-authHint", key: entry.id },
                             `${entry.name}${account?.groups?.[entry.id]?.verified ? " · 已验证" : account?.groups?.[entry.id]?.configured ? " · 未验证" : " · 未配置"}`))) : null,
                     isFlow ? react.createElement("div", { className: "dsh-uak-authForm" },
-                        react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
-                        react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode?.userCode ?? "—"),
-                        loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, "打开登录页") : null,
+                        flow.deviceCode?.userCode
+                            ? react.createElement(react.Fragment, null,
+                                react.createElement("span", { className: "dsh-uak-authHint" }, "设备代码："),
+                                react.createElement("span", { className: "dsh-uak-authCode" }, flow.deviceCode.userCode))
+                            : react.createElement("span", { className: "dsh-uak-authHint" }, "请在浏览器打开授权链接并同意登录："),
+                        loginUrl ? react.createElement("a", { href: loginUrl, target: "_blank", rel: "noreferrer" }, isBrowserLogin ? "打开 Mistral 登录页" : "打开登录页") : null,
                         react.createElement("button", { type: "button", className: "dsh-uak-authButton", onClick: () => cancelDevice(vendor) }, "取消")) : null,
                     vendorSupports(vendor, "oauth") ? secretPanel(vendor, "oauth") : null,
                     vendorSupports(vendor, "session") ? secretPanel(vendor, "session") : null,
@@ -723,7 +729,7 @@
 
             return react.createElement("section", { className: "dsh-uak-auth", "data-dsh-plugin": name },
                 react.createElement("div", { className: "dsh-uak-nativeGuide" },
-                    "本插件只做订阅认证与额度展示，不会替 API Key 类订阅改写模型设置。官方订阅（Kimi Code、Mistral、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）请先在自己的控制台创建“走订阅的 API Key”，然后到 DSH 设置 → 模型 自行添加模型。订阅登录类（Claude、ChatGPT / Codex）由本插件直接挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务——这两组会在认证后自动启用对应 provider 分组。"),
+                    "本插件对 API Key 类官方订阅（Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等）只做认证与额度展示；Mistral 支持浏览器一键登录或 API Key，认证后会直接挂载原生直连 provider（mistral-subscription）并自动配置模型与 Vibe 额度分流。订阅登录类（Claude、ChatGPT / Codex）挂成原生 provider（claude-subscription / codex-subscription），Protocom、OpenCode Go、Command Code、ClinePass 由插件自带 provider runtime 提供服务。"),
                 react.createElement("div", { className: "dsh-uak-authHead" },
                     react.createElement("h2", null, "订阅认证"),
                     react.createElement("div", { className: "dsh-uak-authForm" },

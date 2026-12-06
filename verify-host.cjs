@@ -46,6 +46,11 @@ async function main() {
     rmSync(root, { recursive: true, force: true });
     process.env.DSH_PROFILE_DIR = root;
     assert(__test.recordTodayUsage(100, "CNY", now) === 0, "first balance is a baseline");
+    const ledgerPath = join(root, ".dsh-subscription-management", "deepseek-usage.json");
+    const { statSync } = await import("node:fs");
+    const firstMtime = statSync(ledgerPath).mtimeMs;
+    assert(__test.recordTodayUsage(100, "CNY", now + 30_000) === 0, "unchanged balance preserves zero spend");
+    assert(statSync(ledgerPath).mtimeMs === firstMtime, "unchanged balance must coalesce disk writes");
     assert(__test.recordTodayUsage(90, "CNY", now + 60_000) === 10, "balance drop is observed spend");
     assert(__test.recordTodayUsage(110, "CNY", now + 120_000) === 10, "top-up does not erase spend");
     assert(__test.recordTodayUsage(80, "CNY", now + 86400_000) === 0, "new day starts a fresh baseline");

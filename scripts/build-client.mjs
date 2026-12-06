@@ -6,6 +6,7 @@ const sources = [
     "runtime.js",
     "options.js",
     "subscription-catalog.js",
+    "vendor-match.js",
     "quota.js",
     "deepseek-balance.js",
     "balance-card.js",

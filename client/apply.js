@@ -13,12 +13,14 @@
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
+                    const modelDirectories = scope.get("modelDirectories")
+                        ?? (typeof ctx.get === "function" ? ctx.get("modelDirectories") : undefined);
                     if (disposeBalance === undefined) {
                         disposeBalance = slots.inject(BALANCE_SLOT, () => slots.register({
                             name: BALANCE_SLOT,
                             id: "dsh-subscription-management-balance",
                             order: 90,
-                            inject: (wide) => ({ rpc, wide })
+                            inject: (wide) => (modelDirectories === undefined ? { rpc, wide } : { rpc, wide, modelDirectories })
                         }, BalanceCard));
                     }
                     if (disposeAuth === undefined) {
@@ -94,12 +96,15 @@
                 SUBSCRIPTION_VENDORS,
                 vendorForModel,
                 vendorForProvider,
+                vendorForHost,
+                providerWords,
                 vendorEntries,
                 activeVendors,
                 mergeUsageCache,
                 providerRouteIds,
                 vendorUsesConsoleApiKey,
                 providerNeedsManualModelSetup,
+                activeSessionIdOf,
                 activeModelLabel,
                 activeModelSelection,
                 activeModelProvider,
