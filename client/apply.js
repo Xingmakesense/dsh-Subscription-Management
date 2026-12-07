@@ -193,6 +193,7 @@
                 filterVerifiedModelProviders,
                 filterDiscoveredModels,
                 applySelectedDiscoveredModels,
+                enrichDiscoveredModel,
                 SubscriptionSettings,
                 SubscriptionAuthSettings,
                 SubscriptionModelSettings,

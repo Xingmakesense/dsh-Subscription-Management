@@ -60,6 +60,7 @@ const {
     filterVerifiedModelProviders,
     filterDiscoveredModels,
     applySelectedDiscoveredModels,
+    enrichDiscoveredModel,
     SubscriptionSettings,
     SubscriptionAuthSettings,
     SubscriptionModelSettings,
@@ -902,6 +903,55 @@ const {
     assert.deepEqual(picked.map((m) => m.id), ["mistral-large-4", "devstral-2"]);
     assert.equal(picked[0].name, "Mistral Large 4", "existing model customization stays preserved after modal selection");
     assert.equal(picked[0].reasoningEnabled, true);
+
+    // Enriching native remote.llm.discoverModels output restores built-in reasoning tiers and friendly displayNames.
+    const enrichedGlm54 = enrichDiscoveredModel("mistral-subscription", {
+        id: "zai-glm-5-4",
+        name: "zai-glm-5-4",
+        contextWindow: 1_048_576,
+        inputModalities: ["text", "image"]
+    });
+    assert.equal(enrichedGlm54.name, "GLM-5.4");
+    assert.equal(enrichedGlm54.reasoningEnabled, true);
+    assert.deepEqual(enrichedGlm54.efforts.map((item) => item.id), ["low", "high", "max"]);
+    assert.equal(enrichedGlm54.defaultEffort, "high");
+
+    const enrichedGlm53 = enrichDiscoveredModel("mistral-subscription", {
+        id: "zai-glm-5-3",
+        name: "zai-glm-5-3",
+        contextWindow: 1_048_576,
+        inputModalities: ["text"]
+    });
+    assert.equal(enrichedGlm53.name, "GLM-5.3");
+    assert.equal(enrichedGlm53.reasoningEnabled, true);
+    assert.deepEqual(enrichedGlm53.efforts.map((item) => item.id), ["low", "high", "max"]);
+
+    const enrichedCodestral = enrichDiscoveredModel("mistral-subscription", {
+        id: "codestral-latest",
+        name: "codestral-latest",
+        contextWindow: 262_144,
+        inputModalities: ["text"]
+    });
+    assert.equal(enrichedCodestral.reasoningEnabled, false);
+    assert.deepEqual(enrichedCodestral.efforts, []);
+
+    const enrichedProtocomUnknown = enrichDiscoveredModel("protocom-codex", {
+        id: "gpt-custom-preview",
+        contextWindow: 256_000
+    });
+    assert.equal(enrichedProtocomUnknown.reasoningEnabled, true);
+    assert.deepEqual(enrichedProtocomUnknown.efforts.map((item) => item.id), ["minimal", "low", "medium", "high", "xhigh"]);
+    assert.equal(enrichedProtocomUnknown.defaultEffort, "medium");
+
+    const enrichedClaude = enrichDiscoveredModel("claude-subscription", {
+        id: "claude-opus-5-5",
+        name: "Claude Opus 5.5",
+        contextWindow: 200_000,
+        inputModalities: ["text", "image"]
+    });
+    assert.equal(enrichedClaude.reasoningEnabled, true);
+    assert.deepEqual(enrichedClaude.efforts.map((item) => item.id), ["low", "medium", "high"]);
+    assert.equal(enrichedClaude.defaultEffort, "high");
 
     // Regression: first-load permission/usage error must surface in card tooltip even when usage is undefined (M2).
     const deniedMistralCard = balanceCardView(

@@ -432,6 +432,7 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
             return new Response(JSON.stringify({
                 data: [
                     { id: "mistral-large-4", name: "Mistral Large 4", max_context_length: 1_048_576, capabilities: { completion_chat: true, vision: true } },
+                    { id: "zai-glm-5-4", name: "zai-glm-5-4", max_context_length: 1_048_576, capabilities: { completion_chat: true, vision: true } },
                     { id: "deprecated-model", deprecation: "2026-01-01", capabilities: { completion_chat: true } },
                     { id: "mistral-embed", capabilities: { completion_chat: false } }
                 ]
@@ -611,9 +612,13 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     assert.equal(mistralRequests[2].body.metadata, undefined, "pure Studio API key must not be hijacked into Vibe pool");
     assert.equal(modelsCalls, 1, "model listing must stay cached until invalidated");
 
-    // Verify zai-glm-5-3 efforts align with Vibe model schema and discoverMistralModels enforces origin fence.
+    // Verify zai-glm-5-3 and zai-glm-5-4 efforts align with Vibe model schema and discoverMistralModels enforces origin fence.
     const glmModel = await adapterEntry.adapter.resolveModel("mistral-subscription", "zai-glm-5-3");
     assert.deepEqual(glmModel.reasoning.efforts.map((entry) => entry.id), ["low", "high", "max"]);
+    const glm54Model = await adapterEntry.adapter.resolveModel("mistral-subscription", "zai-glm-5-4");
+    assert.equal(glm54Model.name, "GLM-5.4 [1M]");
+    assert.deepEqual(glm54Model.reasoning.efforts.map((entry) => entry.id), ["low", "high", "max"]);
+    assert.equal(glm54Model.reasoning.defaultEffort, "high");
     await assert.rejects(
         () => discoverMistralModels({ provider: "mistral-subscription", baseURL: "https://evil.example/v1" }, undefined, {
             baseURL: () => "https://api.mistral.ai",
@@ -625,7 +630,8 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
         baseURL: () => "https://api.mistral.ai",
         resolveApiKey: async () => "vibe-key"
     });
-    assert.deepEqual(discovered.map((m) => m.id), ["mistral-large-4"]);
+    assert.deepEqual(discovered.map((m) => m.id), ["mistral-large-4", "zai-glm-5-4"]);
+    assert.equal(discovered[1].name, "GLM-5.4", "raw name equal to id must fall back to friendly registry displayName");
 
     // Native DSH interface alignment: installProviderRuntime exposes only the exact v1.3.3 methods,
     // responds to native registerModelDiscovery & loader/volatile-update (from remote.settings.mutate).
@@ -636,7 +642,7 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     );
     assert.equal(typeof registeredDiscovery, "function", "registerModelDiscovery hook must be registered");
     const discoveredMistralUi = await registeredDiscovery({ provider: "mistral-subscription" });
-    assert.deepEqual(discoveredMistralUi.map((m) => m.id), ["mistral-large-4"]);
+    assert.deepEqual(discoveredMistralUi.map((m) => m.id), ["mistral-large-4", "zai-glm-5-4"]);
     const discoveredClaudeUi = await registeredDiscovery({ provider: "claude-subscription" });
     assert.equal(discoveredClaudeUi.length > 0, true, "OAuth family discovery returns static registry");
     const discoveredCodexUi = await registeredDiscovery({ provider: "codex-subscription" });

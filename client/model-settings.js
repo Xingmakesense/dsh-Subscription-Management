@@ -2,6 +2,7 @@
         // Uses DSH native remote.settings + remote.llm + existing auth/status (zero custom model RPCs).
         const SETTINGS_NS = "dsh-subscription-management";
         const SUBSCRIPTION_REMOTE_EVENT = "dsh-subscription-management:remote";
+        const MODEL_REASONING_PRESETS = __MODEL_REASONING_PRESETS__;
         const NATIVE_PROVIDER_ROUTES = Object.freeze([
             {
                 provider: "protocom-aggregate",
@@ -274,6 +275,60 @@
                     ? rawDefault
                     : (efforts[0]?.id ?? "")
             };
+        }
+
+        function presetReasoningToEditable(raw) {
+            if (raw === undefined || raw === null || raw === false) {
+                return { enabled: false, efforts: [] };
+            }
+            const rawEfforts = Array.isArray(raw.efforts) ? raw.efforts : [];
+            const efforts = [];
+            const seen = new Set();
+            for (const item of rawEfforts) {
+                const id = typeof item === "string" ? item.trim() : String(item?.id ?? "").trim();
+                if (!id || seen.has(id)) continue;
+                seen.add(id);
+                const nameText = typeof item === "object" && typeof item?.name === "string" && item.name.trim().length > 0
+                    ? item.name.trim()
+                    : id;
+                efforts.push({ id, name: nameText });
+            }
+            if (efforts.length === 0) {
+                return { enabled: false, efforts: [] };
+            }
+            const rawDefault = typeof raw.defaultEffort === "string" ? raw.defaultEffort.trim() : "";
+            const defaultEffort = efforts.some((effort) => effort.id === rawDefault)
+                ? rawDefault
+                : efforts[0].id;
+            return {
+                enabled: true,
+                efforts,
+                defaultEffort
+            };
+        }
+
+        function enrichDiscoveredModel(provider, rawModel) {
+            const id = String(rawModel?.id ?? "").trim();
+            const baseId = id.replace(/@\d+(?:\.\d+)?[kKmM]?$/u, "");
+            const providerPreset = MODEL_REASONING_PRESETS?.[provider];
+            const modelPreset = (id ? providerPreset?.models?.[id] : undefined)
+                ?? (baseId ? providerPreset?.models?.[baseId] : undefined);
+            const rawName = typeof rawModel?.name === "string" ? rawModel.name.trim() : "";
+            const name = (rawName.length > 0 && rawName.toLowerCase() !== id.toLowerCase())
+                ? rawName
+                : (modelPreset?.displayName ?? (rawName || id));
+            const hasExplicitReasoning = rawModel?.reasoning !== undefined || typeof rawModel?.reasoningEnabled === "boolean";
+            const fallbackReasoning = hasExplicitReasoning
+                ? undefined
+                : (modelPreset?.reasoning === false
+                    ? { enabled: false, efforts: [] }
+                    : presetReasoningToEditable(modelPreset?.reasoning ?? providerPreset?.defaultReasoning));
+            return cloneModelEntry({
+                ...rawModel,
+                id,
+                name,
+                ...(fallbackReasoning !== undefined ? { reasoning: fallbackReasoning } : {})
+            });
         }
 
         function modelDraftFromProvider(provider) {
@@ -641,7 +696,9 @@
                     void liveRemote.llm.discoverModels(SETTINGS_NS, { provider: targetProvider })
                         .then((res) => unwrapRemoteResult(res, "获取默认模型列表失败"))
                         .then((rawModels) => {
-                            const models = Array.isArray(rawModels) ? rawModels.map(cloneModelEntry) : [];
+                            const models = Array.isArray(rawModels)
+                                ? rawModels.map((item) => enrichDiscoveredModel(targetProvider, item))
+                                : [];
                             setDraft((prev) => {
                                 if (prev === undefined || prev.provider !== targetProvider || prev.customized) return prev;
                                 return { ...prev, models };
@@ -742,7 +799,7 @@
                     const seenIds = new Set();
                     const discovered = [];
                     for (const item of list) {
-                        const entry = cloneModelEntry(item);
+                        const entry = enrichDiscoveredModel(providerEntry.provider, item);
                         const id = entry.id.trim();
                         if (!id || seenIds.has(id)) continue;
                         seenIds.add(id);
@@ -805,7 +862,9 @@
                                 await liveRemote.llm.discoverModels(SETTINGS_NS, { provider: providerEntry.provider }),
                                 "获取默认模型列表失败"
                             );
-                            if (Array.isArray(rawModels)) defaultModels = rawModels.map(cloneModelEntry);
+                            if (Array.isArray(rawModels)) {
+                                defaultModels = rawModels.map((item) => enrichDiscoveredModel(providerEntry.provider, item));
+                            }
                         } catch {
                             defaultModels = [];
                         }
