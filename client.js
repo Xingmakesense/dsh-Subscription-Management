@@ -2664,6 +2664,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 // Native-parity subscription model & provider editor mounted under settings.section.
         // Uses DSH native remote.settings + remote.llm + existing auth/status (zero custom model RPCs).
         const SETTINGS_NS = "dsh-subscription-management";
+        const SUBSCRIPTION_REMOTE_EVENT = "dsh-subscription-management:remote";
         const NATIVE_PROVIDER_ROUTES = Object.freeze([
             {
                 provider: "protocom-aggregate",
@@ -3249,9 +3250,13 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
             react.useEffect(() => {
                 if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-                const onAuth = () => { void loadProviders(); };
-                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
-                return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+                const onReload = () => { void loadProviders(); };
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onReload);
+                window.addEventListener(SUBSCRIPTION_REMOTE_EVENT, onReload);
+                return () => {
+                    window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onReload);
+                    window.removeEventListener(SUBSCRIPTION_REMOTE_EVENT, onReload);
+                };
             }, [loadProviders]);
 
             react.useEffect(() => {
@@ -4039,18 +4044,78 @@ const BALANCE_SLOT = "sidebar.footer.action";
             const connection = typeof ctx.get === "function" ? ctx.get("connection") : undefined;
             if (connection === undefined || connection === null || connection.rpc === undefined) return;
             ctx.inject(["slots", "connection"], (scope) => {
+                let disposed = false;
                 let disposeBalance;
                 let disposeSettings;
+                let remoteSettings;
+                let remoteLlm;
                 const timers = [];
+                const notifyRemoteReady = () => {
+                    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+                        window.dispatchEvent(new Event(SUBSCRIPTION_REMOTE_EVENT));
+                    }
+                };
+                const attachRemote = (serviceKey, assign) => {
+                    if (typeof scope.inject !== "function") return;
+                    try {
+                        scope.inject(["remote", serviceKey], (remoteScope) => {
+                            const serviceName = serviceKey.slice("remote.".length);
+                            let value;
+                            try {
+                                value = remoteScope.remote?.[serviceName];
+                            } catch {
+                                value = undefined;
+                            }
+                            if (value === undefined && typeof remoteScope.get === "function") {
+                                value = remoteScope.get(serviceKey);
+                            }
+                            assign(value);
+                            notifyRemoteReady();
+                            const clear = () => {
+                                assign(undefined);
+                            };
+                            if (typeof remoteScope.effect === "function") {
+                                remoteScope.effect(() => clear);
+                            } else {
+                                return clear;
+                            }
+                        });
+                    } catch {
+                        // Optional remote sub-service; ignore if runtime rejects inject.
+                    }
+                };
+                attachRemote("remote.settings", (value) => { remoteSettings = value; });
+                attachRemote("remote.llm", (value) => { remoteLlm = value; });
+                const readFallbackRemoteService = (serviceKey, serviceName) => {
+                    const direct = (typeof scope.get === "function" ? scope.get(serviceKey) : undefined)
+                        ?? (typeof ctx.get === "function" ? ctx.get(serviceKey) : undefined);
+                    if (direct !== undefined) return direct;
+                    const rawRemote = (typeof scope.get === "function" ? scope.get("remote") : undefined)
+                        ?? (typeof ctx.get === "function" ? ctx.get("remote") : undefined);
+                    if (rawRemote === undefined || rawRemote === null) return undefined;
+                    try {
+                        return rawRemote[serviceName];
+                    } catch {
+                        return undefined;
+                    }
+                };
+                const getRemote = () => {
+                    if (disposed) return undefined;
+                    const settings = remoteSettings ?? readFallbackRemoteService("remote.settings", "settings");
+                    const llm = remoteLlm ?? readFallbackRemoteService("remote.llm", "llm");
+                    if (settings === undefined && llm === undefined) return undefined;
+                    return {
+                        ...(settings !== undefined ? { settings } : {}),
+                        ...(llm !== undefined ? { llm } : {})
+                    };
+                };
                 const install = () => {
-                    if (disposeBalance !== undefined && disposeSettings !== undefined) return true;
+                    if (disposed || (disposeBalance !== undefined && disposeSettings !== undefined)) return true;
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
                     const modelDirectories = scope.get("modelDirectories")
                         ?? (typeof ctx.get === "function" ? ctx.get("modelDirectories") : undefined);
-                    const getRemote = () => scope.get("remote")
-                        ?? (typeof ctx.get === "function" ? ctx.get("remote") : undefined);
                     if (disposeBalance === undefined) {
                         disposeBalance = slots.inject(BALANCE_SLOT, () => slots.register({
                             name: BALANCE_SLOT,
@@ -4075,11 +4140,18 @@ const BALANCE_SLOT = "sidebar.footer.action";
                         timers.push(setTimeout(install, delay));
                     }
                 }
-                return () => {
+                const cleanup = () => {
+                    disposed = true;
+                    remoteSettings = undefined;
+                    remoteLlm = undefined;
                     for (const timer of timers) clearTimeout(timer);
                     try { disposeSettings?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };
+                if (typeof scope.effect === "function") {
+                    scope.effect(() => cleanup);
+                }
+                return cleanup;
             });
         }
 

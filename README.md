@@ -1,6 +1,6 @@
 # dsh-Subscription-Management
 
-> 版本 `1.5.3` · 需要 DSH `>= 0.2.1-rc.2`
+> 版本 `1.5.4` · 需要 DSH `>= 0.2.1-rc.2`
 
 DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 

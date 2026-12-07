@@ -1,6 +1,7 @@
         // Native-parity subscription model & provider editor mounted under settings.section.
         // Uses DSH native remote.settings + remote.llm + existing auth/status (zero custom model RPCs).
         const SETTINGS_NS = "dsh-subscription-management";
+        const SUBSCRIPTION_REMOTE_EVENT = "dsh-subscription-management:remote";
         const NATIVE_PROVIDER_ROUTES = Object.freeze([
             {
                 provider: "protocom-aggregate",
@@ -586,9 +587,13 @@
 
             react.useEffect(() => {
                 if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-                const onAuth = () => { void loadProviders(); };
-                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
-                return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
+                const onReload = () => { void loadProviders(); };
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onReload);
+                window.addEventListener(SUBSCRIPTION_REMOTE_EVENT, onReload);
+                return () => {
+                    window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onReload);
+                    window.removeEventListener(SUBSCRIPTION_REMOTE_EVENT, onReload);
+                };
             }, [loadProviders]);
 
             react.useEffect(() => {

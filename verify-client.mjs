@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Context, Service } from "@deepseek-ai/cordis";
 
 globalThis.__DSH_DSM_TEST__ = true;
 let captured;
@@ -909,6 +910,116 @@ const {
     );
     assert.deepEqual(deniedMistralCard.slots, []);
     assert.equal(deniedMistralCard.title.includes("see_org_inference_usage"), true);
+}
+
+// Regression: real Cordis 4.1 nested-service inject guard for remote.settings & remote.llm.
+{
+    class RemoteGateway extends Service {
+        constructor(ctx) {
+            super(ctx, "remote", true);
+        }
+        get settings() {
+            return this.ctx["remote.settings"];
+        }
+        get llm() {
+            return this.ctx["remote.llm"];
+        }
+    }
+
+    const mountWithCordis = async ({ includeLlm = true, delaySettingsMs = 0 } = {}) => {
+        const root = new Context();
+        const registrations = [];
+        const slots = {
+            inject(_key, callback) { callback(); return () => {}; },
+            register(options) { registrations.push(options); return () => {}; }
+        };
+        let providerCtx;
+        root.plugin({
+            name: "test-host-providers",
+            apply(pctx) {
+                providerCtx = pctx;
+                pctx.plugin(RemoteGateway);
+                pctx.provide("slots", slots);
+                pctx.provide("connection", { rpc: { call: async () => ({ ok: true, value: {} }) } });
+                if (delaySettingsMs === 0) {
+                    pctx.provide("remote.settings", {
+                        describe: async () => ({ ok: true, value: { namespaces: [{ ns: "dsh-subscription-management", revision: 7, value: {} }] } }),
+                        mutate: async () => ({ ok: true, value: { ns: "dsh-subscription-management", revision: 8, value: {} } })
+                    });
+                }
+                if (includeLlm) {
+                    pctx.provide("remote.llm", {
+                        listConfigurableProviders: async () => ({ ok: true, value: [{ provider: "claude-subscription", displayName: "Claude", settingsNs: "dsh-subscription-management", settingsPath: [] }] }),
+                        discoverModels: async () => ({ ok: true, value: [{ id: "claude-sonnet-4-6" }] })
+                    });
+                }
+            }
+        });
+
+        const remoteEvents = [];
+        const prevDispatch = globalThis.window.dispatchEvent;
+        globalThis.window.dispatchEvent = (event) => {
+            remoteEvents.push(event?.type);
+            return true;
+        };
+        try {
+            const pluginFiber = root.plugin({
+                name: module.name,
+                inject: module.inject,
+                apply: module.apply
+            }, { enabled: true });
+            await new Promise((resolve) => setTimeout(resolve, 25));
+
+            const authReg = registrations.find((entry) => entry.id === "dsh-subscription-management-auth");
+            const balanceReg = registrations.find((entry) => entry.id === "dsh-subscription-management-balance");
+            assert.ok(authReg, "settings section must register under real Cordis runtime");
+            assert.ok(balanceReg, "balance card must register under real Cordis runtime");
+
+            const injectedProps = authReg.inject();
+            assert.equal(typeof injectedProps.getRemote, "function");
+
+            if (delaySettingsMs === 0) {
+                const liveRemote = injectedProps.getRemote();
+                assert.ok(liveRemote?.settings, "remote.settings must resolve without throwing without-inject error");
+                const described = await liveRemote.settings.describe();
+                assert.equal(described.ok, true);
+                assert.equal(described.value.namespaces[0].revision, 7);
+                const mutated = await liveRemote.settings.mutate("dsh-subscription-management", [], 7);
+                assert.equal(mutated.value.revision, 8);
+                if (includeLlm) {
+                    assert.ok(liveRemote.llm, "remote.llm must resolve cleanly when provided");
+                    const listed = await liveRemote.llm.listConfigurableProviders();
+                    assert.equal(listed.value[0].provider, "claude-subscription");
+                    const discovered = await liveRemote.llm.discoverModels("dsh-subscription-management", { provider: "claude-subscription" });
+                    assert.equal(discovered.value[0].id, "claude-sonnet-4-6");
+                } else {
+                    assert.equal(liveRemote.llm, undefined, "missing optional remote.llm must yield undefined instead of throwing");
+                }
+            } else {
+                const beforeSettings = injectedProps.getRemote();
+                assert.equal(beforeSettings?.settings, undefined, "delayed remote.settings starts undefined without throwing");
+                providerCtx.provide("remote.settings", {
+                    describe: async () => ({ ok: true, value: { namespaces: [{ ns: "dsh-subscription-management", revision: 9, value: {} }] } }),
+                    mutate: async () => ({ ok: true, value: { ns: "dsh-subscription-management", revision: 10, value: {} } })
+                });
+                await new Promise((resolve) => setTimeout(resolve, 25));
+                const afterSettings = injectedProps.getRemote();
+                assert.ok(afterSettings?.settings, "delayed remote.settings must attach asynchronously");
+                const described = await afterSettings.settings.describe();
+                assert.equal(described.value.namespaces[0].revision, 9);
+                assert.ok(remoteEvents.includes("dsh-subscription-management:remote"), "async remote readiness must notify model settings listener");
+            }
+
+            await pluginFiber.dispose();
+            assert.equal(injectedProps.getRemote(), undefined, "disposing plugin fiber must clear captured remote services");
+        } finally {
+            globalThis.window.dispatchEvent = prevDispatch;
+        }
+    };
+
+    await mountWithCordis({ includeLlm: true });
+    await mountWithCordis({ includeLlm: false });
+    await mountWithCordis({ includeLlm: false, delaySettingsMs: 1 });
 }
 
 console.log("client subscription checks passed");
