@@ -499,7 +499,7 @@
             return now - lastAt >= intervalMs;
         }
 
-        function BalanceCard({ rpc, wide, useSessions, modelDirectories }) {
+        function BalanceCard({ rpc, wide, useSessions, modelDirectories, getRemote }) {
             const [quotaState, refreshQuota] = useQuotaController(rpc, { autoStart: false });
             const [deepState, refreshDeep] = useDeepSeekController(rpc);
             const [configuredVendors, setConfiguredVendors] = react.useState(EMPTY_CONFIGURED_LIST);
@@ -547,8 +547,33 @@
                 .filter((part) => typeof part === "string" && part.length > 0)
                 .join(" ") || undefined;
             const modelVendor = vendorForModel(modelLabel, modelProvider, modelMeta);
+            // A provider the id alone cannot place (a hand-declared API route) is
+            // resolved from the endpoint DSH has configured for it. The lookup only
+            // decides which stored quota the card shows; it never touches how any
+            // request is sent.
+            const routeResolver = react.useMemo(() => createProviderRouteResolver(), []);
+            const [routeVendor, setRouteVendor] = react.useState(undefined);
+            const [routeRevision, setRouteRevision] = react.useState(0);
+            react.useEffect(() => {
+                if (modelVendor !== undefined || typeof modelProvider !== "string" || modelProvider.length === 0) {
+                    setRouteVendor(undefined);
+                    return undefined;
+                }
+                let cancelled = false;
+                void vendorForProviderRoute(undefined, modelProvider, routeResolver, getRemote)
+                    .then((vendor) => {
+                        if (!cancelled) setRouteVendor(vendor);
+                    })
+                    .catch(() => {
+                        // Best effort: the card keeps the vendor it already shows.
+                    });
+                return () => {
+                    cancelled = true;
+                };
+            }, [modelVendor, modelProvider, routeResolver, getRemote, routeRevision]);
+            const followedVendor = modelVendor ?? routeVendor;
             const modelVendorRef = react.useRef(undefined);
-            modelVendorRef.current = modelVendor;
+            modelVendorRef.current = followedVendor;
 
             const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
@@ -599,6 +624,20 @@
                 window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
                 return () => window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onAuth);
             }, [syncConfiguredVendors, refreshQuota, refreshDeep]);
+            // A finished verification or a late remote service can change the
+            // answer of the endpoint lookup, so the card asks again.
+            react.useEffect(() => {
+                const onRoutes = () => {
+                    routeResolver.clear();
+                    setRouteRevision((revision) => revision + 1);
+                };
+                window.addEventListener(SUBSCRIPTION_AUTH_EVENT, onRoutes);
+                window.addEventListener(SUBSCRIPTION_REMOTE_EVENT, onRoutes);
+                return () => {
+                    window.removeEventListener(SUBSCRIPTION_AUTH_EVENT, onRoutes);
+                    window.removeEventListener(SUBSCRIPTION_REMOTE_EVENT, onRoutes);
+                };
+            }, [routeResolver]);
             react.useEffect(() => {
                 initialRequested.current = false;
                 syncConfiguredVendors();
@@ -616,15 +655,16 @@
                 if (typeof timer?.unref === "function") timer.unref();
                 return () => clearInterval(timer);
             }, [refreshAll]);
-            // One initialization request. A subscription is chosen only from the
-            // exact provider route: an unrecognized route keeps the last vendor and
-            // never triggers a refresh, a recognized one switches immediately.
+            // One initialization request. A subscription is chosen from the provider
+            // route or, for a hand-declared route, its configured endpoint: an
+            // unrecognized route keeps the last vendor and never triggers a refresh,
+            // a recognized one switches immediately.
             react.useEffect(() => {
-                if (modelVendor !== undefined) {
+                if (followedVendor !== undefined) {
                     initialRequested.current = true;
-                    if (modelVendor === preferredVendor.current && modelVendor === quotaState.vendor) return;
-                    preferredVendor.current = modelVendor;
-                    refreshQuota(true, modelVendor);
+                    if (followedVendor === preferredVendor.current && followedVendor === quotaState.vendor) return;
+                    preferredVendor.current = followedVendor;
+                    refreshQuota(true, followedVendor);
                     return;
                 }
                 if (initialRequested.current) return;
@@ -632,7 +672,7 @@
                 const initial = preferredVendor.current ?? subscriberVendor;
                 preferredVendor.current = initial;
                 refreshQuota(false, initial);
-            }, [modelVendor, subscriberVendor, quotaState.vendor, refreshQuota, rpc]);
+            }, [followedVendor, subscriberVendor, quotaState.vendor, refreshQuota, rpc]);
 
             if (narrow) {
                 return react.createElement(

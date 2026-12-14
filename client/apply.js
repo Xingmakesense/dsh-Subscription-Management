@@ -82,7 +82,9 @@
                             name: BALANCE_SLOT,
                             id: "dsh-subscription-management-balance",
                             order: 90,
-                            inject: (wide) => (modelDirectories === undefined ? { rpc, wide } : { rpc, wide, modelDirectories })
+                            inject: (wide) => (modelDirectories === undefined
+                                ? { rpc, wide, getRemote }
+                                : { rpc, wide, modelDirectories, getRemote })
                         }, BalanceCard));
                     }
                     if (disposeSettings === undefined) {
@@ -167,6 +169,10 @@
                 vendorForProvider,
                 vendorForHost,
                 providerWords,
+                providerRouteTable,
+                createProviderRouteResolver,
+                vendorForProviderRoute,
+                fetchProviderRoutes,
                 vendorEntries,
                 activeVendors,
                 mergeUsageCache,

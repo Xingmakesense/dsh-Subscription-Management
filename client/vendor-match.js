@@ -121,6 +121,112 @@
             // Without a provider field, only an exact provider route matches;
             // bare model names like `mistral-large-4` or `glm-4.6` never match.
             return vendorForExactProvider(model);
+       }
+
+        /**
+         * Provider id -> configured endpoint, read from the settings snapshot
+         * DSH already redacts for clients.
+         *
+         * Each configurable provider names the settings namespace and path that
+         * hold its profile; a provider row is addressed by an `include:`
+         * namespace and carries its profile at the root. Only the endpoint is
+         * kept: a display name is a label, not evidence of a subscription.
+         */
+        function providerRouteTable(described, configurableProviders) {
+            const table = new Map();
+            const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
+            if (!Array.isArray(configurableProviders)) return table;
+            for (const entry of configurableProviders) {
+                const provider = entry?.provider;
+                if (typeof provider !== "string" || provider.length === 0) continue;
+                let profile = namespaces.find((namespace) => namespace?.ns === entry.settingsNs)?.value
+                    ?? namespaces.find((namespace) => namespace?.ns === `include:${entry.settingsNs}`)?.value;
+                for (const key of Array.isArray(entry.settingsPath) ? entry.settingsPath : []) {
+                    profile = profile !== null && typeof profile === "object" ? profile[key] : undefined;
+                }
+                const baseURL = profile?.baseURL ?? profile?.baseUrl;
+                if (typeof baseURL !== "string" || baseURL.trim().length === 0) continue;
+                table.set(provider, { baseURL: baseURL.trim() });
+            }
+            return table;
+        }
+
+        /**
+         * Read the route table through the native settings and provider
+         * directory services the model settings page already uses. Returns
+         * `undefined` while either service is still unavailable, so the caller
+         * can try again once the remote services attach.
+         */
+        async function fetchProviderRoutes(getRemote) {
+            const remote = typeof getRemote === "function" ? getRemote() : undefined;
+            const settings = remote?.settings;
+            const llm = remote?.llm;
+            if (typeof settings?.describe !== "function" || typeof llm?.listConfigurableProviders !== "function") {
+                return undefined;
+            }
+            const [described, configurableProviders] = await Promise.all([
+                settings.describe().then(unwrapSubscriptionRpc),
+                llm.listConfigurableProviders().then(unwrapSubscriptionRpc)
+            ]);
+            return providerRouteTable(described, configurableProviders);
+        }
+
+        const PROVIDER_ROUTE_TTL_MS = 5 * 60 * 1000;
+
+        /**
+         * Cached access to the route table: concurrent lookups share one fetch,
+         * a fresh table is reused until the TTL elapses, and a failed fetch is
+         * remembered for as long instead of being retried on every render. An
+         * unavailable remote is neither fetched into the cache nor remembered.
+         */
+        function createProviderRouteResolver(options = {}) {
+            const fetchTable = typeof options?.fetch === "function" ? options.fetch : fetchProviderRoutes;
+            const ttlMs = Number.isFinite(options?.ttlMs) && options.ttlMs > 0 ? options.ttlMs : PROVIDER_ROUTE_TTL_MS;
+            const now = typeof options?.now === "function" ? options.now : Date.now;
+            const cache = { table: undefined, at: undefined };
+            let inFlight;
+            const load = (getRemote) => {
+                if (inFlight !== undefined) return inFlight;
+                const operation = Promise.resolve()
+                    .then(() => fetchTable(getRemote))
+                    .then(
+                        (table) => table,
+                        () => new Map()
+                    )
+                    .finally(() => {
+                        if (inFlight === operation) inFlight = undefined;
+                    });
+                inFlight = operation;
+                return operation;
+            };
+            return Object.freeze({
+                async resolve(provider, getRemote) {
+                    if (typeof provider !== "string" || provider.length === 0) return undefined;
+                    if (cache.table === undefined || now() - cache.at >= ttlMs) {
+                        const table = await load(getRemote);
+                        if (table === undefined) return undefined;
+                        cache.table = table;
+                        cache.at = now();
+                    }
+                    return cache.table.get(provider);
+                },
+                clear() {
+                    cache.table = undefined;
+                    cache.at = undefined;
+                }
+            });
+        }
+
+        /**
+         * Second chance for a provider the id alone could not place: the
+         * endpoint DSH has configured for it may name an unambiguous official
+         * host. Returns `undefined` when the id already decided, when nothing is
+         * known about the provider, or when its endpoint is not an official host.
+         */
+        async function vendorForProviderRoute(vendor, provider, resolver, getRemote) {
+            if (vendor !== undefined || typeof provider !== "string" || provider.length === 0) return undefined;
+            const route = await resolver.resolve(provider, getRemote);
+            return route === undefined ? undefined : vendorForProvider(provider, route);
         }
 
         /** Active session id from DSH's session store snapshot. */

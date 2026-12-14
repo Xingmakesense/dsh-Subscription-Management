@@ -1,12 +1,14 @@
 # dsh-Subscription-Management
 
-> 版本 `1.5.6` · 已在 DSH `0.3.0-rc.2` 上验证（暂不声明 DSH 版本范围）
+> 版本 `1.5.7` · 已在 DSH `0.3.0-rc.2` 上验证（暂不声明 DSH 版本范围）
 
 DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 
 ## 三条设计原则
 
 1. **订阅按提供商匹配，模型名永不作为依据。** 先比对整串 provider id（`providerIds`），再按 provider id 的单词（含驼峰命名如 `mistralApi`）与明确接口域名（如 `https://api.mistral.ai`）比对，因此同一家订阅在不同部署或自定义 API 名称下都能自动识别；而 `my-relay`、`openrouter` 这类中转商不会被误判成官方订阅。
+
+   对在 DSH 设置里手填的 provider（例如 id 不含厂商词的自定义 API），卡片会在按 id 判不出厂商时，通过 DSH 原生 `remote.settings` 与 `remote.llm` 只读接口读取它配置的接口域名，再按明确接口域名判断。这一步只决定卡片显示哪一家的额度，不参与任何请求，也不会给手填 API 增加请求头；中转商域名与共享域名不会被识别，额度始终用插件自己保存的凭据读取。
 2. **标准 API Key 订阅不替用户写模型设置。** Kimi Code、Z.ai / GLM、Qwen、MiniMax、Cerebras、Kilo 等由你在控制台创建“走订阅的 API Key”，模型也在 DSH 设置 → 模型中自己添加；插件只做认证与额度。
 3. **直连订阅 provider 由插件原生接管。** Claude Pro/Max 与 ChatGPT Plus/Pro 通过 OAuth 登录挂成原生 provider（`claude-subscription` / `codex-subscription`）；Mistral 支持 PKCE 浏览器一键登录或 API Key，认证后直接挂成 `mistral-subscription`，零本地代理直连 `https://api.mistral.ai` 并自动配置模型与 Vibe 额度分流；连同 Protocom、OpenCode Go、Command Code、ClinePass，这 7 家会在认证后自动启用对应原生 provider 分组。
 
@@ -39,7 +41,7 @@ DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余
 | Cerebras Code | https://cloud.cerebras.ai | 用 API Key 验证账号可用性 | `/v1/models` |
 | Kilo | https://app.kilo.ai | Kilo API Token 走 credits | `app.kilo.ai/api/trpc` |
 
-如果你在第三方中转商或自建网关里使用同名模型：不会被算作官方订阅。请为官方订阅单独建一个 DSH provider，并把该 provider 的 id 写进 `subscriptions.json` 的 `providerIds`（仓库已内置常见 id：`z.ai` / `zai` / `zhipu`、`dashscope`、`moonshot`、`chatgpt` / `codex`、`antigravity`、`mistral`、`protocom-*` 等）。
+如果你在第三方中转商或自建网关里使用同名模型：不会被算作官方订阅。请为官方订阅单独建一个 DSH provider：它的 `baseURL` 是官方接口域名时，卡片会自动识别；否则把该 provider 的 id 写进 `subscriptions.json` 的 `providerIds`（仓库已内置常见 id：`z.ai` / `zai` / `zhipu`、`dashscope`、`moonshot`、`chatgpt` / `codex`、`antigravity`、`mistral`、`protocom-*` 等）。
 
 ## 认证与用量支持
 

@@ -45,6 +45,9 @@ const {
     activeSessionIdOf,
     vendorForHost,
     providerWords,
+    providerRouteTable,
+    createProviderRouteResolver,
+    vendorForProviderRoute,
     quotaRowText,
     runningSessionIds,
     endedRunningSessions,
@@ -1027,6 +1030,10 @@ const {
 
             const injectedProps = authReg.inject();
             assert.equal(typeof injectedProps.getRemote, "function");
+            const balanceProps = balanceReg.inject({ wide: true });
+            assert.equal(typeof balanceProps.rpc?.call, "function");
+            assert.equal(typeof balanceProps.getRemote, "function",
+                "the balance card must receive getRemote to resolve hand-declared provider endpoints");
 
             if (delaySettingsMs === 0) {
                 const liveRemote = injectedProps.getRemote();
@@ -1087,6 +1094,151 @@ const {
     assert.equal(markup.includes("厂商管理") && markup.includes("模型管理"), true,
         "real React 19 must render both subscription settings tabs");
     assert.equal(markup.includes('data-dsh-plugin="dsh-subscription-management"'), true);
+}
+
+// N. Hand-declared provider routes: a provider the id alone cannot place is
+//    resolved from the endpoint DSH has configured for it. The lookup is
+//    read-only, uses the native remote services the model settings page
+//    already uses, and the endpoint is the only evidence it contributes.
+{
+    const described = {
+        namespaces: [
+            { ns: "llm-pi-ai", revision: 3, value: { providers: {
+                mistral1017: {
+                    displayName: "mistral-1017", apiKeyEnv: "HAND_FILLED_API_KEY",
+                    api: "openai-responses", baseURL: "https://api.mistral.ai/v1"
+                },
+                relay: { displayName: "relay", baseURL: "https://openrouter.ai/api/v1" },
+                bare: { displayName: "bare" }
+            } } },
+            { ns: "include:llm-team-gateway", revision: 1, value: {
+                provider: "team-gateway", displayName: "Team Gateway",
+                baseURL: "https://gateway.team.example/v1"
+            } },
+            { ns: "dsh-subscription-management", revision: 7, value: {} }
+        ]
+    };
+    const configurable = [
+        { provider: "mistral1017", displayName: "mistral-1017", settingsNs: "llm-pi-ai", settingsPath: ["providers", "mistral1017"], declared: false },
+        { provider: "relay", displayName: "relay", settingsNs: "llm-pi-ai", settingsPath: ["providers", "relay"], declared: false },
+        { provider: "bare", displayName: "bare", settingsNs: "llm-pi-ai", settingsPath: ["providers", "bare"], declared: false },
+        { provider: "team-gateway", displayName: "Team Gateway", settingsNs: "llm-team-gateway", settingsPath: [], declared: false },
+        { provider: "openai", displayName: "OpenAI", settingsNs: "llm-pi-ai", settingsPath: ["providers", "openai"], declared: true }
+    ];
+    const table = providerRouteTable(described, configurable);
+    assert.deepEqual(table.get("mistral1017"), { baseURL: "https://api.mistral.ai/v1" },
+        "a provider inside a settings document resolves through its settings path");
+    assert.deepEqual(table.get("team-gateway"), { baseURL: "https://gateway.team.example/v1" },
+        "a provider row addressed by its include namespace resolves without a settings path");
+    assert.deepEqual(table.get("relay"), { baseURL: "https://openrouter.ai/api/v1" });
+    assert.equal(table.has("bare"), false, "a provider without an endpoint has no route entry");
+    assert.equal(table.has("openai"), false, "a provider whose settings section is absent has no route entry");
+    assert.deepEqual([...table.keys()].sort(), ["mistral1017", "relay", "team-gateway"]);
+    assert.equal(providerRouteTable(undefined, configurable).size, 0);
+    assert.equal(providerRouteTable(described, undefined).size, 0);
+
+    // The endpoint is the only new evidence: an unambiguous official host
+    // selects the vendor; relays, shared consumer hosts, and model names never do.
+    assert.equal(vendorForProvider("mistral1017"), undefined, "the provider id alone still does not resolve");
+    assert.deepEqual(providerWords("mistral1017"), ["mistral1017"],
+        "digit-glued ids are not split into vendor words");
+    assert.equal(vendorForProvider("mistral1017", table.get("mistral1017")), "mistral");
+    assert.equal(vendorForModel("zai-glm-5-4", "mistral1017", table.get("mistral1017")), "mistral");
+    assert.equal(vendorForProvider("relay", table.get("relay")), undefined,
+        "a relay endpoint never selects a subscription");
+    assert.equal(vendorForModel("mistral-large-4", "relay", table.get("relay")), undefined,
+        "the model name never selects a subscription");
+    assert.equal(vendorForProvider("team-gateway", table.get("team-gateway")), undefined);
+    for (const baseURL of [
+        "https://claude.ai/api",
+        "https://chatgpt.com/backend-api/codex",
+        "https://google.com/v1",
+        "ftp://api.mistral.ai/v1",
+        "api.mistral.ai"
+    ]) {
+        assert.equal(vendorForProvider("hand-filled", { baseURL }), undefined, baseURL);
+    }
+
+    // Resolver: one fetch for concurrent lookups, a TTL cache, no caching
+    // while the remote services are unavailable, and no retry after a failure.
+    let now = 1_000;
+    let fetches = 0;
+    const resolver = createProviderRouteResolver({
+        fetch: async (getRemote) => {
+            if (getRemote() === undefined) return undefined;
+            fetches += 1;
+            return providerRouteTable(described, configurable);
+        },
+        ttlMs: 5 * 60_000,
+        now: () => now
+    });
+    assert.equal(await resolver.resolve("mistral1017", () => undefined), undefined,
+        "no remote services means no route");
+    assert.equal(fetches, 0, "an unavailable remote must not be fetched or cached");
+    const getRemote = () => ({ settings: {}, llm: {} });
+    const [first, second, third] = await Promise.all([
+        resolver.resolve("mistral1017", getRemote),
+        resolver.resolve("relay", getRemote),
+        resolver.resolve("unknown-provider", getRemote)
+    ]);
+    assert.equal(fetches, 1, "concurrent lookups share one fetch");
+    assert.deepEqual(first, { baseURL: "https://api.mistral.ai/v1" });
+    assert.deepEqual(second, { baseURL: "https://openrouter.ai/api/v1" });
+    assert.equal(third, undefined);
+    now += 60_000;
+    assert.deepEqual(await resolver.resolve("mistral1017", getRemote), { baseURL: "https://api.mistral.ai/v1" });
+    assert.equal(fetches, 1, "a fresh table is reused within the TTL");
+    now += 5 * 60_000;
+    await resolver.resolve("mistral1017", getRemote);
+    assert.equal(fetches, 2, "an expired table is fetched again");
+    resolver.clear();
+    await resolver.resolve("mistral1017", getRemote);
+    assert.equal(fetches, 3, "clear() makes the next lookup fetch again");
+
+    let failedFetches = 0;
+    const failing = createProviderRouteResolver({
+        fetch: async () => { failedFetches += 1; throw new Error("settings describe failed"); },
+        now: () => now
+    });
+    assert.equal(await failing.resolve("mistral1017", getRemote), undefined,
+        "a failed lookup resolves to no route instead of throwing");
+    assert.equal(await failing.resolve("mistral1017", getRemote), undefined);
+    assert.equal(failedFetches, 1, "a failed fetch is not retried until the TTL expires or the cache is cleared");
+
+    // Composition: a provider the id cannot place sends no quota read until
+    // its endpoint resolves; the existing primary read then names the vendor.
+    const usageCalls = [];
+    const quota = createQuotaController({
+        rpc: { call: async (channel, endpoint, payload) => {
+            usageCalls.push([channel, endpoint, payload]);
+            return { ok: true, value: {
+                configured: true, authenticated: true, verified: true,
+                vendor: payload.vendor,
+                usage: { summary: { name: "API 月度额度" }, limits: [], extraUsage: null }
+            } };
+        } }
+    });
+    const selection = { provider: "mistral1017", model: "zai-glm-5-4" };
+    const byId = vendorForModel(selection.model, selection.provider);
+    assert.equal(byId, undefined);
+    assert.equal(usageCalls.length, 0);
+    const byRoute = await vendorForProviderRoute(byId, selection.provider, resolver, getRemote);
+    assert.equal(byRoute, "mistral");
+    await quota.refresh(true, byRoute);
+    assert.deepEqual(usageCalls, [["/dsh-subscription-management", "usage", { force: true, vendor: "mistral" }]]);
+    quota.dispose();
+
+    let idleFetches = 0;
+    const idle = createProviderRouteResolver({
+        fetch: async () => { idleFetches += 1; return new Map(); }
+    });
+    assert.equal(await vendorForProviderRoute("glm", "glm", idle, getRemote), undefined,
+        "a vendor already chosen by the provider id never consults the route table");
+    assert.equal(await vendorForProviderRoute(undefined, "", idle, getRemote), undefined);
+    assert.equal(await vendorForProviderRoute(undefined, undefined, idle, getRemote), undefined);
+    assert.equal(idleFetches, 0, "an id match or an empty provider never fetches");
+    assert.equal(await vendorForProviderRoute(undefined, "relay", resolver, getRemote), undefined,
+        "a provider whose endpoint is not an official host stays unknown");
 }
 
 console.log("client subscription checks passed");

@@ -25,7 +25,7 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
 
 {
     assert.equal(manifest.name, "dsh-subscription-management");
-    assert.equal(manifest.version, "1.5.6");
+    assert.equal(manifest.version, "1.5.7");
     assert.equal(manifest.dsh?.client?.platform, "web");
     assert.equal(manifest.dsh?.bundle?.patch, "./cordis.patch.yml");
     for (const file of [
@@ -85,7 +85,7 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
         assert.equal(manifest.files.includes(file), true, file + " must stay in the packed files");
     }
     assert.equal(Object.hasOwn(manifest.engines ?? {}, "dsh"), false,
-        "1.5.6 temporarily removes the DSH version declaration (engines.dsh)");
+        "1.5.7 temporarily removes the DSH version declaration (engines.dsh)");
     assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}), ["@deepseek-ai/cordis"],
         "only the Cordis peer stays; DSH package peers restricted to <0.3.0-0 are removed");
     assert.equal(manifest.peerDependencies["@deepseek-ai/cordis"], ">=4.0.4 <5");

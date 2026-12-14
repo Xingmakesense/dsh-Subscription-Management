@@ -2,7 +2,7 @@
 
 ## 模块边界
 
-- `client/vendor-match.js`：预编译厂商索引、provider 单词/域名匹配、会话与 `modelDirectories` 模型选择读取。
+- `client/vendor-match.js`：预编译厂商索引、provider 单词/域名匹配、手填 provider 的接口域名路由表与缓存查询、会话与 `modelDirectories` 模型选择读取。
 - `client/quota.js`：窗口选择、布局、按 vendor 隔离的 RPC 状态机。
 - `client/balance-card.js`：卡片、模型跟随（`useSessions` + `modelDirectories`）和轮次结束刷新。
 - `client/quota-settings.js`：认证页、拖动排序、API 管理。
@@ -36,6 +36,7 @@
 5.6 卡片的**视觉布局不得随厂商数量变化**：环与横条只显示当前厂商的窗口，多出来的厂商只允许进入悬停提示；`verify-client.mjs` 里有对应的布局回归断言。
 5.7 读取分两种：**主读取**（决定卡片显示哪家、可改 status/vendor/usage、参与 generation 竞争）与**后台读取**（只更新 `usageByVendor` 里自己那一项，不得改 vendor/status/error，也不得使主读取的响应作废）。模型选择器能命中的厂商必须优先于“刚验证成功”的厂商。
 5.8 厂商识别是 **provider 单词匹配**，不是白名单硬编码：先整串比对 `providerIds`，再按 provider id 的单词比对；模型名永远不参与判定（否则中转商送的 `glm-4.6` 会被当成 Z.ai 订阅）。新增厂商时只需要在目录里给出 id 与 `providerIds`。
+5.9 手填 provider 的接口域名回退只服务于卡片显示：仅当 provider id 判不出厂商时，卡片才通过 DSH 原生 `remote.settings.describe()` 与 `remote.llm.listConfigurableProviders()` 读取该 provider 的 `baseURL`（只取接口域名，不取显示名，不读凭据），再交给 `vendorForProvider` 按明确域名判定。该回退不得延伸到 Host、provider 注册或请求构造，不得给手填 API 的请求增加请求头或改写请求体；查询结果缓存 5 分钟，失败或远程服务未就绪时保持原有厂商且不报错。
 6. 初始化只发一次订阅请求；同厂商验证使用 `validationInFlight` 共享。自动刷新只允许卡片里那一个 60 秒 tick 的定时器：满 5 分钟、页面可见、没有请求在途才触发，手动刷新与轮次结束刷新必须重置窗口；不得恢复重复初始化、每厂商独立轮询或隐藏页轮询。
 7. 卡片上半部分来自订阅厂商，下半部分始终来自 DeepSeek；今日用量只使用本插件余额差账本。
 8. 秘密只由 Host 持久化，API 管理不得恢复 localStorage 明文 Key。
