@@ -1,6 +1,6 @@
 # dsh-Subscription-Management
 
-> 版本 `1.5.5` · 需要 DSH `>= 0.2.1-rc.2`
+> 版本 `1.5.6` · 已在 DSH `0.3.0-rc.2` 上验证（暂不声明 DSH 版本范围）
 
 DSH 的多厂商订阅插件：左侧栏显示真实订阅额度与 DeepSeek 余额/今日用量，设置页一行一个厂商完成订阅认证；Claude、ChatGPT 与 Mistral Vibe 会直接挂成 DSH 原生直连 provider，模型选完就能用。
 
@@ -90,10 +90,10 @@ Claude 与 Codex 的静态模型目录写在 `host/provider-runtime/subscription
 2. **proto3 会省略 0。** Antigravity 的 `remainingFraction` 缺失时，若当成“未知”就会显示假 100%；规则是：有 `resetTime` 但无 fraction = **已耗尽**。同类问题还有“零 limit 不能算百分比”“缺失 window 不能推断成周”。
 3. **消费者 OAuth 的认证头与 API Key 不同。** Claude 只认 `Authorization: Bearer`，同时发 `x-api-key` 会被拒；`system` 也必须是块数组、首块为 CLI 身份串（纯字符串会被拒）。所以这类通道要自己写 fetch，而不是改 vendored 的传输。
 4. **Codex 的 URL 不在 `/v1` 下。** vendored 传输固定拼 `${baseURL}/v1/${path}`，`/backend-api/codex/responses` 拼不出来；另外 `chatgpt-account-id` 来自 `auth.json` 的 `tokens.account_id`，不在 token 里。
-5. **vendored 文件只允许追加导出。** 为了保住上游可合并性，对 `host/provider-runtime/protocom-api.js` 只追加了 3 个导出（+4 行、零语义改动）；升级上游时先确认这几个符号还在。
+5. **vendored 文件只做必要的接口适配。** `host/provider-runtime/protocom-api.js` 保留了上游协议核心；DSH 0.3 适配只涉及 API Key 校验（改用 `dsh-credentials` 的 `normalizeApiKey`）、非 builtin `LlmError.fromFailure`、图片请求目标新字段和 `imageRequestTarget` 接口。升级上游时对照这些适配处。
 6. **OAuth 刷新要分清所有权。** 只刷新自己在凭据库里的记录；官方 CLI 的文件每次重读、绝不写回，否则会破坏用户已登录的 CLI 会话。刷新要留 5 分钟余量，刷新后必须用新 token 重算验证指纹，否则状态会退回“未验证”。
 7. **上下文档位不要一律写 1M。** 现在写厂商声明的档位（Claude `[200000,1000000]`、Codex `[272000]`），relay 家族才回落到 1M；分组里已有自定义值时绝不覆盖。
-8. **cordis 4.1 不要碰 fiber 内部字段。** `Fiber.store` 已改为 `committed`，旧写法会静默失败，表现为整条 RPC 通道 405；只用 `webServer.register` + `connection.requestRejection`，并且鉴权必须 fail-closed（拿不到校验服务就回 503）。
+8. **只用 DSH 公开的 Host 路由与鉴权。** cordis 4.x 不要碰 fiber 内部字段。DSH 0.3 已移除 `Connection.requestRejection`；Host RPC 在自己的 `webServer.register` 中显式声明 `auth: "required"`，由 WebServer 的 `webserver/authorize` 在进入 handler 前完成鉴权（无授权决定时默认拒绝为 503）。
 9. **读 Electron 的 asar 不要假设固定偏移。** 不同版本在 JSON 前的前缀字段数不同；稳妥做法是在 header pickle 里找第一个 `{`，body 偏移用 `8 + headerPickleSize + offset`。
 10. **金额型额度与百分比型要分开建模。** Mistral 返回的是等价额度（金额 + 已用百分比）；硬算成百分比再显示会丢信息。额度行带 `unit` / `currency`，卡片直接显示剩余金额。
 11. **RPC 与事件名必须自持。** 复用其他插件的通道或事件名会互相抢注册；本插件使用自己的 `/dsh-subscription-management` 与 `dsh-subscription-management:auth`。
@@ -126,9 +126,10 @@ node scripts/build-client.mjs --check
 
 ## 兼容性
 
-- DSH `>= 0.2.1-rc.2`（本版本在 DSH `0.2.2-rc.3` 上验证），与 `package.json` 的 `engines.dsh` 一致。
-- `@deepseek-ai/cordis` 支持 `>= 4.0.4 <5`：Host RPC 只使用 Cordis 与 DSH 的公开接口。
-- Node.js `>= 18`：验证脚本使用内置 `fetch` / `Response`，不依赖额外 HTTP 库。
+- 已在 DSH `0.3.0-rc.2` 上验证。当前仍在 rc 阶段，本版**暂时移除 DSH 版本声明**：`package.json` 不再包含 `engines.dsh`，也不再通过 peerDependencies 限定 DSH 包版本。
+- `devDependencies` 将验证所需的 `@deepseek-ai/dsh-llm`、`dsh-credentials`、`dsh-attachment`、`dsh-settings`、`dsh-timeout`、`dsh-host-webserver` 固定到 `0.3.0-rc.2`，并使用 React / React DOM `19.3.1`；这些是开发与测试依赖，不随插件安装。
+- `@deepseek-ai/cordis` 以 peerDependency `>= 4.0.4 <5` 保留；开发依赖与当前 DSH `0.3.0-rc.2` 的 Cordis `4.2.0` 对齐。Host RPC 只使用 Cordis 与 DSH 的公开接口。
+- Node.js：按当前 DSH `0.3.0-rc.2` 的 engines 要求为 `^24.22.3 || >=26.13.1`。本仓库验证已在 DSH 内置 runtime 的 Node.js v24.22.3 与 Node.js v26.13.0 下通过；验证脚本使用内置 `fetch` / `Response`，不依赖额外 HTTP 库。
 - 运行时的 `@deepseek-ai/*` 服务由 DSH profile 提供；`dependencies` 中的 `@deepseek-ai/schemastery` 与 `eventsource-parser` 随插件安装。
 - 本仓库不包含 `node_modules`；跑 Host 与 provider runtime 的验证脚本前先 `pnpm install`。
 
@@ -145,7 +146,7 @@ node scripts/build-client.mjs --check
 
 `enabled: false` 时不注册卡片、设置入口或账户 RPC，也不注册 Host 路由。
 
-账户 RPC 由插件自己在 Host `webServer` 上注册 `/dsh-subscription-management` 前缀路由：只接受 `POST` + `application/json` 的 `client-request` 信封，返回 `server-response`；每次请求先经 `connection.requestRejection` 做 Host/Origin 与浏览器会话校验，校验服务不可用时直接失败关闭（HTTP 503）。
+账户 RPC 由插件自己在 Host `webServer` 上注册 `/dsh-subscription-management` 前缀路由并声明 `auth: "required"`：只接受 `POST` + `application/json` 的 `client-request` 信封，返回 `server-response`。进入 handler 前由 DSH 0.3 的 WebServer 鉴权；没有授权决定时默认失败关闭（HTTP 503），不再调用 0.3 已移除的 `connection.requestRejection`。
 
 ## 性能与存储
 
@@ -163,12 +164,12 @@ node scripts/build-client.mjs --check  # client.js 是否与 client/*.js 同步
 node verify-host.cjs                   # Host 配置归一化与入口契约
 node verify-client.mjs                 # 卡片布局、严格提供商匹配、等价额度、面板渲染与余额账本
 node verify-subscriptions.mjs          # 凭据、OAuth 刷新、用量解析（含 Antigravity / Mistral）与验证指纹
-node verify-provider-runtime.mjs       # provider 注册、模型发现、订阅登录 provider 的请求形状与流翻译、额度缓存与遥测投影
-node verify-channel.mjs                # Host RPC 前缀路由、信封契约与失败关闭
-node verify-compat.mjs                 # 与本机 DSH 版本的槽位/清单兼容性
+node verify-provider-runtime.mjs       # provider 注册、模型发现、真实 LlmRuntime 集成、图片目标、订阅流翻译、额度缓存与遥测投影
+node verify-channel.mjs                # Host RPC 前缀路由（WebServer auth:"required"）、信封契约与真实 Cordis 集成
+node verify-compat.mjs                 # 当前安装的 DSH 0.3.0-rc.2 的槽位/源码接口、清单与锁步依赖断言
 ```
 
-`pnpm test` 依次运行上述构建检查与六个验证脚本。脚本只使用假凭据、临时目录与 HTTP fixture；`verify-subscriptions.mjs` 覆盖 Antigravity 的双窗口与 proto3 省略 0 的耗尽语义、Argon 只由组名/桶 id 判定、Mistral 的金额型月额度，以及目录约束（只有插件实际提供模型的厂商允许自动配置）。`verify-provider-runtime.mjs` 另外断言两条订阅登录 provider 的 URL、请求头、Claude 的 system 身份块、Codex 的请求标志与 SSE → chunk 翻译。
+`pnpm test` 依次运行上述构建检查与六个验证脚本。脚本只使用假凭据、临时目录与 HTTP fixture；`verify-subscriptions.mjs` 覆盖 Antigravity 的双窗口与 proto3 省略 0 的耗尽语义、Argon 只由组名/桶 id 判定、Mistral 的金额型月额度，以及目录约束（只有插件实际提供模型的厂商允许自动配置）。`verify-provider-runtime.mjs` 另外断言两条订阅登录 provider 的 URL、请求头、Claude 的 system 身份块、Codex 的请求标志与 SSE → chunk 翻译，并用真实的 `@deepseek-ai/dsh-llm` `LlmRuntime` 验证适配器注册、可配置 provider 目录、模型发现、`resolveModel` 与 `imageRequestTarget`。`verify-channel.mjs` 在真实 Cordis Context 与真实 `@deepseek-ai/dsh-host-webserver` 中验证：未授权请求得到 503，经 `webserver/authorize` 放行后路由返回 200；`verify-client.mjs` 另用真实 React 19 渲染客户端统一设置组件；`verify-compat.mjs` 以当前安装的 DSH `0.3.0-rc.2` 为基准核对槽位、导出与源码契约。
 
 ## 文件结构
 
@@ -195,4 +196,3 @@ node verify-compat.mjs                 # 与本机 DSH 版本的槽位/清单兼
 [MIT](LICENSE)
 
 `host/provider-runtime/protocom-api.js` 来源于 AIMFllyYS 的 `dsh-protocom-api`（MIT），其许可证见 `host/provider-runtime/PROTOCOM-LICENSE`。
-

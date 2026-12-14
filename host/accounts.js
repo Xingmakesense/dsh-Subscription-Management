@@ -268,30 +268,20 @@ async function readBody(request, limit = RPC_BODY_LIMIT) {
 }
 
 /**
- * Build this plugin's Connection-compatible RPC route.
+ * Build this plugin's authenticated RPC route.
  *
- * The plugin owns its prefix on the Host `webServer` instead of borrowing
- * Connection internals; `reject` keeps the Host/Origin and browser-session
- * fence by returning a status code (403/401) or `undefined` to admit.
+ * DSH 0.3 WebServer owns admission: a route registered without an explicit
+ * `auth` defaults to required, and the handler only runs after that check.
+ * The plugin declares `auth: "required"` at registration and no longer calls
+ * the Connection admission helper that DSH 0.3 removed.
  *
- * @param {{ handler: (endpoint: string, payload: unknown) => Promise<unknown>, reject: (request: object) => number | undefined, channel?: string }} options
+ * @param {{ handler: (endpoint: string, payload: unknown) => Promise<unknown>, channel?: string }} options
  * @returns {(request: object, response: object) => Promise<void>} HTTP handler.
  */
 export function createAccountRoute(options) {
     const channel = options.channel ?? ACCOUNT_CHANNEL;
     const handler = options.handler;
-    const reject = options.reject;
     return async function accountRoute(request, response) {
-        // Admit first: an unauthenticated caller must not learn which endpoints
-        // exist, and the Connection fence is never bypassed by method probing.
-        const rejection = reject === undefined ? undefined : reject(request);
-        if (rejection !== undefined && rejection !== null) {
-            sendJson(response, Number.isFinite(rejection) ? rejection : 503, {
-                ok: false,
-                error: { code: "unauthorized", message: "request rejected", details: {} }
-            });
-            return;
-        }
         if (request.method !== "POST") {
             sendJson(response, 405, { ok: false, error: { code: "method-not-allowed", message: "POST required", details: {} } }, { allow: "POST" });
             return;
@@ -354,22 +344,6 @@ export function createAccountRoute(options) {
     };
 }
 
-function connectionRejection(scope) {
-    return (request) => {
-        const connection = typeof scope?.get === "function" ? scope.get("connection") : scope?.connection;
-        if (connection === null || connection === undefined || typeof connection.requestRejection !== "function") {
-            // Fail closed: without the Connection fence a loopback route would
-            // answer any web page that can reach this port.
-            return 503;
-        }
-        try {
-            return connection.requestRejection(request);
-        } catch {
-            return 503;
-        }
-    };
-}
-
 export const accountTest = Object.freeze({
     parseSubscriptionCredential,
     recordTodayUsage,
@@ -393,12 +367,12 @@ export function installAccountData(ctx, runtime) {
                     const attached = runtime?.attach(scope);
                     attached?.catch((error) => log(ctx, "warn", `provider runtime unavailable: ${error?.message ?? String(error)}`));
                     const route = createAccountRoute({
-                        handler: createHandler(ctx, scope, runtime),
-                        reject: connectionRejection(scope)
+                        handler: createHandler(ctx, scope, runtime)
                     });
                     const dispose = scope.webServer.register({
                         kind: "prefix",
                         path: ACCOUNT_CHANNEL,
+                        auth: "required",
                         handler: route
                     });
                     recordStatus("plugin", { phase: "route-registered", channel: ACCOUNT_CHANNEL });

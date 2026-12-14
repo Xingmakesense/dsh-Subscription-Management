@@ -104,6 +104,50 @@ const model = await go.adapter.resolveModel("opencode-go-sub", "test-model::ctx@
 assert.deepEqual(model.inputModalities, ["text", "image"]);
 assert.deepEqual(model.reasoning.efforts.map((entry) => entry.id), ["low", "high"]);
 
+// DSH 0.3 ImageRequestTarget carries a hard maxImageBytes and a preferred
+// imageTargetBytes; the adapter must expose both its projection and the route target.
+const imageRef = { attachmentId: "att-fixture", mediaType: "image/png", bytes: 120_000, width: 2048, height: 1024 };
+const imageTarget = go.adapter.imageRequestTarget("opencode-go-sub", "test-model", imageRef);
+assert.equal(imageTarget.maxImageBytes, 32 * 1024 * 1024);
+assert.equal(imageTarget.imageTargetBytes, 1_048_576);
+assert.ok(imageTarget.maxImageBytes > imageTarget.imageTargetBytes, "the hard ceiling leaves room above the 1 MiB preferred target");
+assert.equal(imageTarget.width * imageTarget.height <= 640_000, true);
+const seenImageTargets = [];
+go.adapter.config.resolveAttachments = () => ({
+    async readImageRequest(ref, target) {
+        seenImageTargets.push({ ref, target });
+        return { data: new Uint8Array([1, 2, 3]), mediaType: "image/png" };
+    }
+});
+const imageResolved = await go.adapter.resolveRequestImages({
+    messages: [{ role: "user", content: [{ type: "image", attachment: imageRef }] }]
+}, "test-model");
+assert.equal(seenImageTargets.length, 1, "the attachment service must receive the request target");
+assert.equal(seenImageTargets[0].target.maxImageBytes, 32 * 1024 * 1024);
+assert.equal(seenImageTargets[0].target.imageTargetBytes, 1_048_576);
+assert.equal("maxBytes" in seenImageTargets[0].target, false, "the removed 0.2 target field must not be sent");
+assert.equal(imageResolved.images.get("att-fixture").startsWith("data:image/png;base64,"), true);
+delete go.adapter.config.resolveAttachments;
+
+// Non-builtin failure codes now travel through LlmError.fromFailure and keep their code.
+const { BalanceService, GoUsageService } = await import("./host/provider-runtime/protocom-api.js");
+const { LlmError } = await import("@deepseek-ai/dsh-llm");
+for (const [label, invoke, expected] of [
+    ["balance", () => new BalanceService({ options: () => ({ groups: new Map() }) }).balance("missing"), "BALANCE_FAILED"],
+    ["usage", () => new GoUsageService({ options: () => ({ groups: new Map() }) }).usage(), "USAGE_FAILED"],
+]) {
+    let caught;
+    try { await invoke(); } catch (error) { caught = error; }
+    assert.ok(caught instanceof LlmError, `${label} must reject with LlmError`);
+    assert.equal(caught.code, expected, `${label} must preserve its non-builtin code`);
+    assert.equal(caught.failure.code, expected, `${label} must carry LlmError.fromFailure metadata`);
+}
+let noProvider;
+try { await go.adapter.resolveModel("not-a-provider", "x"); } catch (error) { noProvider = error; }
+assert.ok(noProvider instanceof LlmError, "an unknown provider route must reject with LlmError");
+assert.equal(noProvider.code, "NO_PROVIDER");
+assert.equal(noProvider.failure.code, "NO_PROVIDER", "NO_PROVIDER must be constructed through LlmError.fromFailure");
+
 const first = await runtime.fetchUsage("opencode-go");
 assert.equal(first.limits[0].remainingPercent, 75);
 const cached = await runtime.fetchUsage("opencode-go");
@@ -692,6 +736,92 @@ assert.equal(telemetryCalls.get("https://api.commandcode.ai/alpha/usage/summary"
     await new Promise((resolve) => setImmediate(resolve));
     const defaultListed = await adapterEntry.adapter.listModels("mistral-subscription");
     assert.equal(defaultListed.some((m) => m.id === "mistral-large-4"), true);
+}
+
+
+// H. Current DSH 0.3 integration: the real LlmRuntime must accept the plugin
+//    registration, configurable-provider directory, discovery, exact-model
+//    resolution, retry policy, image target, and the streaming boundary.
+{
+    const { Context } = await import("@deepseek-ai/cordis");
+    const { LlmRuntime } = await import("@deepseek-ai/dsh-llm");
+    const claudeSse = [
+        'event: message_start\ndata: {"type":"message_start","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":0}}}\n\n',
+        'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}\n\n',
+        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}\n\n',
+        'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n',
+        'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+        'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    ].join("");
+    const runtimeRequests = [];
+    globalThis.fetch = async (input, init = {}) => {
+        const url = String(input);
+        runtimeRequests.push(url);
+        if (url.endsWith("/v1/models")) {
+            return new Response(JSON.stringify({ data: [{
+                id: "runtime-probe-model", displayName: "Runtime Probe", contextWindow: 200_000,
+                vision: true, reasoningEfforts: ["low", "high"]
+            }] }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (url.includes("/v1/messages")) {
+            return new Response(claudeSse, { status: 200, headers: { "content-type": "text/event-stream" } });
+        }
+        throw new Error(`unexpected current-runtime fetch: ${url}`);
+    };
+    const ctx = new Context();
+    const llm = new LlmRuntime(ctx);
+    const store = new Map([
+        [vendorCredentialName("opencode-go"), JSON.stringify({ version: 1, kind: "api-key", secret: "fixture-runtime-key", source: "manual" })],
+        [vendorCredentialName("claude"), JSON.stringify({ version: 1, kind: "oauth", source: "manual", secret: { access: "claude-token", refresh: "claude-refresh", expires: Date.now() + 3_600_000 } })]
+    ]);
+    const scope = {
+        credentials: {
+            async resolve(ref) {
+                const value = store.get(String(ref));
+                return value === undefined ? undefined : { value, source: "test" };
+            },
+            async set() {},
+            async unset() {}
+        },
+        get(name) { return ctx.get(name); }
+    };
+    const realRuntime = installProviderRuntime(ctx, () => ({ enabled: true, providers: {} }));
+    await realRuntime.attach(scope);
+
+    const providers = llm.listProviders();
+    assert.equal(providers.some((entry) => entry.id === "opencode-go-sub"), true, "real LlmRuntime must register the plugin adapter");
+    assert.equal(providers.some((entry) => entry.id === "claude-subscription"), true, "real LlmRuntime must register the OAuth adapter");
+    const directory = llm.listConfigurableProviders();
+    const directoryEntry = directory.find((entry) => entry.provider === "opencode-go-sub");
+    assert.ok(directoryEntry !== undefined, "real LlmRuntime must expose the configurable provider");
+    assert.equal(directoryEntry.settingsNs, "dsh-subscription-management");
+    assert.equal(directoryEntry.settingsPath.length, 4);
+    assert.equal(llm.providerRetryPolicy("opencode-go-sub").maxRetries, 0);
+
+    const listedByRuntime = await llm.listModels("opencode-go-sub");
+    assert.equal(listedByRuntime.length > 0, true, "real LlmRuntime.listModels must return validated model metadata");
+    assert.equal(listedByRuntime.some((entry) => entry.id.startsWith("runtime-probe-model")), true);
+    const resolvedByRuntime = await llm.resolveModelInfo("opencode-go-sub", "runtime-probe-model");
+    assert.deepEqual(resolvedByRuntime.inputModalities, ["text", "image"]);
+    assert.deepEqual(resolvedByRuntime.reasoning.efforts.map((entry) => entry.id), ["low", "high"]);
+    assert.equal(resolvedByRuntime.reasoning.defaultEffort, "high");
+    const discoveredByRuntime = await llm.discoverModels("dsh-subscription-management", { provider: "opencode-go-sub" });
+    assert.deepEqual(discoveredByRuntime.map((entry) => entry.id), ["runtime-probe-model"]);
+    const targetByRuntime = llm.imageRequestTarget("opencode-go-sub", "runtime-probe-model", { width: 2048, height: 1024, bytes: 1000 });
+    assert.equal(targetByRuntime.maxImageBytes, 32 * 1024 * 1024);
+    assert.equal(targetByRuntime.imageTargetBytes, 1_048_576);
+
+    const streamed = [];
+    for await (const chunk of llm.stream({
+        provider: "claude-subscription", model: "claude-opus-5-5",
+        messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }], system: "SYS"
+    })) streamed.push(chunk);
+    assert.equal(streamed.filter((chunk) => chunk.type === "text-delta").map((chunk) => chunk.text).join(""), "hello");
+    assert.equal(streamed.at(-1)?.type, "finish");
+    assert.equal(streamed.at(-1)?.reason.kind, "stop", "real LlmRuntime.stream must preserve the translated finish reason");
+    assert.equal(runtimeRequests.some((url) => url.startsWith("https://api.anthropic.com/v1/messages")), true);
+    await ctx.fiber.dispose();
 }
 
 console.log("provider runtime checks passed");

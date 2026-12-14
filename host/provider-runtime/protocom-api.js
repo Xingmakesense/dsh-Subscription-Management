@@ -1,8 +1,15 @@
-import { EMPTY_RESPONSE_CODE, IMAGE_OFFLOAD_REQUIRED_CODE, LlmAdapter, LlmError, ProviderRequestId, ReasoningEffortId, ToolCallId, assertUsableApiKey, attributionHeaders, contentHasImage, offloadedImageText, projectOffloadedImages, requiredImageOffload } from "@deepseek-ai/dsh-llm";
+import { EMPTY_RESPONSE_CODE, IMAGE_OFFLOAD_REQUIRED_CODE, INVALID_CREDENTIAL_CODE, LlmAdapter, LlmError, ProviderRequestId, ReasoningEffortId, ToolCallId, attributionHeaders, contentHasImage, offloadedImageText, projectOffloadedImages, requiredImageOffload } from "@deepseek-ai/dsh-llm";
 import { MAX_TIMER_DELAY_MS, idleWatchdog, timeoutOf } from "@deepseek-ai/dsh-timeout";
 import { requestImageDimensions } from "@deepseek-ai/dsh-attachment";
 import z from "@deepseek-ai/schemastery";
-import { credentialRef } from "@deepseek-ai/dsh-credentials";
+import { credentialRef, normalizeApiKey } from "@deepseek-ai/dsh-credentials";
+// DSH 0.2 exposed assertUsableApiKey from dsh-llm; 0.3 exports the
+// predicate from dsh-credentials and leaves the provider-side wording here.
+function assertUsableApiKey(raw, pkg, ref) {
+	const checked = normalizeApiKey(raw);
+	if (checked.ok) return checked.value;
+	throw new LlmError(checked.reason === "empty" ? `${pkg}: the API key resolved from ${ref} is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment` : `${pkg}: the API key resolved from ${ref} contains characters no HTTP header can carry; set ${ref} to the raw key alone (the web Models page writes it)`, INVALID_CREDENTIAL_CODE);
+}
 import { EventSourceParserStream, ParseError } from "eventsource-parser/stream";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -4992,9 +4999,8 @@ async function* streamResponses(connection, options, model, images) {
 }
 /**
 * Widest total-pixel budget this plugin asks the attachment service to encode
-* an image within. Since 1.7 the request image target is per OCCURRENCE
-* (dimensions plus a byte target) rather than one route-wide policy, so the
-* budget is applied through {@link requestImageTargetFor}.
+* an image within. The request image target is per occurrence (dimensions plus
+* byte limits), applied through {@link requestImageTargetFor}.
 */
 const REQUEST_IMAGE_MAX_PIXELS = 64e4;
 /**
@@ -5004,21 +5010,27 @@ const REQUEST_IMAGE_MAX_PIXELS = 64e4;
 */
 const REQUEST_IMAGE_TARGET_BYTES = 1048576;
 /**
+* Hard per-image request ceiling while preserving the plugin's previous 1 MiB
+* preferred target. 32 MiB is chosen by reference to dsh-llm-deepseek's
+* MAX_IMAGE_BYTES, not a universal provider limit (pi-ai defaults to 1 MiB).
+*/
+const REQUEST_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+/**
 * The request-image target for one attachment on this family's routes.
 *
-* 1.7 replaced the route-wide policy object with a per-occurrence target that
-* the caller derives, which is what lets each route project an image
-* differently while sharing one stored normalized copy. The projection itself
-* (aspect-preserving integer dimensions inside a pixel budget) is the
-* harness's own helper, so this plugin cannot drift from the first-party
-* adapters' geometry.
+* DSH 0.3 splits the former encoded-byte target into a preferred
+* imageTargetBytes and a hard maxImageBytes ceiling. The plugin keeps its
+* existing 1 MiB preference; its 32 MiB hard ceiling is this plugin's chosen
+* value, following dsh-llm-deepseek's MAX_IMAGE_BYTES, not a universal
+* provider constant.
 * @param ref - the durable normalized attachment.
-* @returns that occurrence's width, height, and encoded-byte target.
+* @returns that occurrence's width, height, and byte limits.
 */
 function requestImageTargetFor(ref) {
 	return {
 		...requestImageDimensions(ref.width, ref.height, REQUEST_IMAGE_MAX_PIXELS),
-		maxBytes: REQUEST_IMAGE_TARGET_BYTES
+		maxImageBytes: REQUEST_IMAGE_MAX_BYTES,
+		imageTargetBytes: REQUEST_IMAGE_TARGET_BYTES
 	};
 }
 /**
@@ -5149,12 +5161,16 @@ var ProtocomAdapter = class extends LlmAdapter {
 	providerRetryPolicy(_provider) {
 		return retryPolicyFor(this.config.options());
 	}
+	/** Expose this route's image projection through the DSH 0.3 adapter contract. */
+	imageRequestTarget(_provider, _model, image) {
+		return requestImageTargetFor(image);
+	}
 	/** The enabled group behind one route; every dispatch path starts here. */
 	groupFor(provider) {
 		const family = this.family();
 		const key = family.groupOf(provider);
 		const group = key === void 0 ? void 0 : this.config.options().groups.get(key);
-		if (group === void 0 || !group.enabled) throw new LlmError(`${family.ns}: provider route "${provider}" is not an enabled group`, "NO_PROVIDER");
+		if (group === void 0 || !group.enabled) throw LlmError.fromFailure({ message: `${family.ns}: provider route "${provider}" is not an enabled group`, code: "NO_PROVIDER" });
 		return group;
 	}
 	/**
@@ -5644,7 +5660,7 @@ const RATE_MULTIPLIER_PATH = "/v1/sub2api/billing";
 * @throws LlmError code `BALANCE_FAILED` for a non-object reply.
 */
 function parseUsage(body) {
-	if (body === null || typeof body !== "object" || Array.isArray(body)) throw new LlmError("the usage endpoint did not answer with an object", "BALANCE_FAILED");
+	if (body === null || typeof body !== "object" || Array.isArray(body)) throw LlmError.fromFailure({ message: "the usage endpoint did not answer with an object", code: "BALANCE_FAILED" });
 	return normalizeUsage(body);
 }
 function cacheKey(key, includeRates) {
@@ -5673,12 +5689,12 @@ var BalanceService = class BalanceService {
 	balance(key, includeRates = false) {
 		const options = this.hooks.options();
 		const group = options.groups.get(key);
-		if (group === void 0 || !group.enabled) return Promise.reject(new LlmError(`protocom-api: group "${key}" is not enabled`, "BALANCE_FAILED"));
+		if (group === void 0 || !group.enabled) return Promise.reject(LlmError.fromFailure({ message: `protocom-api: group "${key}" is not enabled`, code: "BALANCE_FAILED" }));
 		const entryKey = cacheKey(key, includeRates);
 		const hit = this.cache.get(entryKey);
 		if (hit !== void 0 && Date.now() - hit.at < BalanceService.TTL_MS) return hit.value;
 		const failedAt = this.failedAt.get(key);
-		if (failedAt !== void 0 && Date.now() - failedAt < 5e3) return Promise.reject(new LlmError(`protocom-api: group "${key}" balance is backing off after a failure`, "BALANCE_FAILED"));
+		if (failedAt !== void 0 && Date.now() - failedAt < 5e3) return Promise.reject(LlmError.fromFailure({ message: `protocom-api: group "${key}" balance is backing off after a failure`, code: "BALANCE_FAILED" }));
 		const value = this.fetchBalance(options.baseURL, group, includeRates);
 		value.then(() => {
 			this.failedAt.delete(key);
@@ -5706,9 +5722,9 @@ var BalanceService = class BalanceService {
 				headers
 			});
 		} catch (error) {
-			throw new LlmError(`could not reach ${usageUrl}`, "BALANCE_FAILED", { cause: error });
+			throw LlmError.fromFailure({ message: `could not reach ${usageUrl}`, code: "BALANCE_FAILED" }, { cause: error });
 		}
-		if (!response.ok) throw new LlmError(`${usageUrl} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "BALANCE_FAILED", { status: response.status });
+		if (!response.ok) throw LlmError.fromFailure({ message: `${usageUrl} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, code: "BALANCE_FAILED", status: response.status });
 		const balance = parseUsage(await response.json());
 		if (!includeRates) return balance;
 		try {
@@ -5848,9 +5864,9 @@ var GoUsageService = class GoUsageService {
 	usage() {
 		const options = this.hooks.options();
 		const group = options.groups.get("go");
-		if (group === void 0 || !group.enabled) return Promise.reject(new LlmError("opencode-go: group \"go\" is not enabled", "USAGE_FAILED"));
+		if (group === void 0 || !group.enabled) return Promise.reject(LlmError.fromFailure({ message: "opencode-go: group \"go\" is not enabled", code: "USAGE_FAILED" }));
 		if (this.cached !== void 0 && Date.now() - this.cached.at < GoUsageService.TTL_MS) return this.cached.value;
-		if (this.failedAt !== void 0 && Date.now() - this.failedAt < 5e3) return Promise.reject(new LlmError("opencode-go: the usage query is backing off after a failure", "USAGE_FAILED"));
+		if (this.failedAt !== void 0 && Date.now() - this.failedAt < 5e3) return Promise.reject(LlmError.fromFailure({ message: "opencode-go: the usage query is backing off after a failure", code: "USAGE_FAILED" }));
 		const value = this.fetchUsage(options.baseURL, group);
 		value.then(() => {
 			this.failedAt = void 0;
@@ -5878,11 +5894,11 @@ var GoUsageService = class GoUsageService {
 				}
 			});
 		} catch (error) {
-			throw new LlmError(`could not reach ${url}`, "USAGE_FAILED", { cause: error });
+			throw LlmError.fromFailure({ message: `could not reach ${url}`, code: "USAGE_FAILED" }, { cause: error });
 		}
-		if (!response.ok) throw new LlmError(`${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, "USAGE_FAILED", { status: response.status });
+		if (!response.ok) throw LlmError.fromFailure({ message: `${url} answered ${response.status}${response.status === 401 || response.status === 403 ? "; check the API key" : ""}`, code: "USAGE_FAILED", status: response.status });
 		const parsed = parseGoUsage(await response.json());
-		if (parsed === void 0) throw new LlmError("the usage endpoint did not answer with a usage object", "USAGE_FAILED");
+		if (parsed === void 0) throw LlmError.fromFailure({ message: "the usage endpoint did not answer with a usage object", code: "USAGE_FAILED" });
 		return parsed;
 	}
 };

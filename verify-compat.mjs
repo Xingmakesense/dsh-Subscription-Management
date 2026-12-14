@@ -17,12 +17,15 @@ const hostCredentials = readFileSync(new URL("./host/subscriptions/credentials.j
 const hostSubscriptions = readFileSync(new URL("./host/subscriptions/index.js", import.meta.url), "utf8");
 const hostMistralSignIn = readFileSync(new URL("./host/subscriptions/mistral-signin.js", import.meta.url), "utf8");
 const hostSource = [hostAccounts, hostUsage, hostCredentials, hostSubscriptions, hostMistralSignIn].join("\n");
+const protocom = readFileSync(new URL("./host/provider-runtime/protocom-api.js", import.meta.url), "utf8");
+const providerRuntime = readFileSync(new URL("./host/provider-runtime/index.js", import.meta.url), "utf8");
 const readme = readFileSync(new URL("./README.md", import.meta.url), "utf8");
 const patch = readFileSync(new URL("./cordis.patch.yml", import.meta.url), "utf8");
 const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
 
 {
     assert.equal(manifest.name, "dsh-subscription-management");
+    assert.equal(manifest.version, "1.5.6");
     assert.equal(manifest.dsh?.client?.platform, "web");
     assert.equal(manifest.dsh?.bundle?.patch, "./cordis.patch.yml");
     for (const file of [
@@ -60,6 +63,8 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "host/provider-runtime/mistral-gating.js",
     "host/provider-runtime/mistral-subscription.js",
     "host/provider-runtime/telemetry-view.js",
+    "host/provider-runtime/protocom-api.js",
+    "host/provider-runtime/PROTOCOM-LICENSE",
     "subscriptions.json",
     "cordis.patch.yml",
     "locale/*.json",
@@ -73,13 +78,32 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     "verify-host.cjs",
     "verify-client.mjs",
     "verify-subscriptions.mjs",
+    "verify-provider-runtime.mjs",
     "verify-channel.mjs",
     "verify-compat.mjs"
 ]) {
         assert.equal(manifest.files.includes(file), true, file + " must stay in the packed files");
     }
-    assert.match(manifest.engines?.dsh ?? "", /0\.2\.1-rc\.2/);
+    assert.equal(Object.hasOwn(manifest.engines ?? {}, "dsh"), false,
+        "1.5.6 temporarily removes the DSH version declaration (engines.dsh)");
+    assert.deepEqual(Object.keys(manifest.peerDependencies ?? {}), ["@deepseek-ai/cordis"],
+        "only the Cordis peer stays; DSH package peers restricted to <0.3.0-0 are removed");
+    assert.equal(manifest.peerDependencies["@deepseek-ai/cordis"], ">=4.0.4 <5");
+    for (const name of ["dsh-attachment", "dsh-credentials", "dsh-host-webserver", "dsh-llm", "dsh-settings", "dsh-timeout"]) {
+        assert.equal(manifest.devDependencies?.["@deepseek-ai/" + name], "0.3.0-rc.2",
+            `@deepseek-ai/${name} must be pinned to the tested DSH 0.3.0-rc.2`);
+        assert.equal(manifest.dependencies?.["@deepseek-ai/" + name], undefined,
+            `@deepseek-ai/${name} must not ship as a runtime dependency`);
+    }
+    assert.equal(manifest.devDependencies?.react, "^19.3.1", "client React runtime baseline must be React 19.3.1");
+    assert.equal(manifest.devDependencies?.["react-dom"], "^19.3.1", "client React DOM baseline must be React 19.3.1");
+    assert.equal(manifest.dependencies?.["@deepseek-ai/schemastery"], "^3.20.0",
+        "schemastery must align with the 0.3.0-rc.2 peer requirement");
+    assert.equal(manifest.dependencies?.["eventsource-parser"], "^3.1.0", "real third-party dependency must remain");
     assert.ok(readme.includes("> 版本 \x60" + manifest.version + "\x60"), "README version must match package.json");
+    assert.ok(readme.includes("已在 DSH \x600.3.0-rc.2\x60 上验证"), "README must state the verified DSH version");
+    assert.ok(readme.includes("暂时移除 DSH 版本声明"), "README must explain the temporary DSH version-declaration removal");
+    assert.equal(readme.includes("0.2.1-rc.2"), false, "README must not retain the old DSH floor");
     assert.match(patch, /id:\s*dsh-subscription-management/);
     assert.match(patch, /name:\s*dsh-subscription-management/);
     assert.ok(icon.includes("aria-label"));
@@ -136,9 +160,30 @@ const icon = readFileSync(new URL("./icon.svg", import.meta.url), "utf8");
     // Connection's private fiber store broke against cordis 4.1.0 (HTTP 405).
     assert.equal(hostSource.includes("fiber.store"), false, "must not touch Connection's private fiber store");
     assert.equal(hostSource.includes("rpc.handle"), false, "must not borrow Connection's rpc registry");
+    assert.equal(hostSource.includes("requestRejection"), false, "DSH 0.3 removed Connection.requestRejection");
     assert.equal(hostAccounts.includes('kind: "prefix"'), true, "Host must claim a webServer prefix route");
-    assert.equal(hostAccounts.includes("requestRejection"), true, "the route must keep the Connection trust fence");
+    assert.match(hostAccounts, /webServer\.register\(\{[\s\S]*?auth:\s*"required"/, "Host route must require WebServer admission");
     assert.equal(hostAccounts.includes("recordStatus"), true, "route registration must leave a diagnostic breadcrumb");
+
+    // DSH 0.3 interface adaptation in the vendored provider boundary.
+    assert.equal(/import[^\n]*assertUsableApiKey[^\n]*from "@deepseek-ai\/dsh-llm"/.test(protocom), false,
+        "DSH 0.3 dsh-llm no longer exports assertUsableApiKey");
+    assert.ok(protocom.includes("normalizeApiKey"), "API key validation must use dsh-credentials");
+    assert.ok(protocom.includes("LlmError.fromFailure("), "non-builtin failure codes must use LlmError.fromFailure");
+    assert.equal(/new LlmError\([^\n]*"(?:NO_PROVIDER|BALANCE_FAILED|USAGE_FAILED)"/.test(protocom), false,
+        "non-builtin codes must not be passed to the LlmError constructor");
+    assert.ok(protocom.includes("imageRequestTarget(_provider, _model, image)"),
+        "adapter must implement the DSH 0.3 imageRequestTarget contract");
+    assert.ok(protocom.includes("maxImageBytes: REQUEST_IMAGE_MAX_BYTES"),
+        "ImageRequestTarget must provide DSH 0.3 hard maxImageBytes");
+    assert.ok(protocom.includes("imageTargetBytes: REQUEST_IMAGE_TARGET_BYTES"),
+        "ImageRequestTarget must provide DSH 0.3 preferred imageTargetBytes");
+    assert.equal(protocom.includes("maxBytes: REQUEST_IMAGE_TARGET_BYTES"), false,
+        "the removed 0.2 maxBytes field must not remain");
+    assert.ok(providerRuntime.includes("registerConfigurableProviders(initial)"),
+        "provider runtime must register the configurable-provider directory");
+    assert.ok(providerRuntime.includes("registerModelDiscovery(SETTINGS_NS"),
+        "provider runtime must register native model discovery");
 }
 
 function asarPath() {
@@ -242,8 +287,23 @@ if (asar === undefined) {
     const dshPackage = readAsarFile(asar, "dsh/package.json");
     const installedVersion = dshPackage === undefined ? undefined : JSON.parse(dshPackage).version;
     assert.ok(installedVersion !== undefined, "the installed DSH version is unreadable");
-    assert.equal(atLeast(installedVersion, "0.2.1-rc.2"), true,
-        `installed DSH ${installedVersion} is below the tested 0.2.1-rc.2 floor`);
+    assert.equal(atLeast(installedVersion, "0.3.0-rc.2"), true,
+        `installed DSH ${installedVersion} is below the tested 0.3.0-rc.2 floor`);
+
+    const llmSource = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-llm/src/index.ts") ?? "";
+    const credentialsApiKeySource = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-credentials/src/api-key.ts") ?? "";
+    const attachmentTypes = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-attachment/src/types.ts") ?? "";
+    const webServerSource = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-host-webserver/src/index.ts") ?? "";
+    assert.ok(llmSource.includes("registerConfigurableProviders("), "installed DSH lacks the configurable-provider directory contract");
+    assert.ok(llmSource.includes("registerModelDiscovery("), "installed DSH lacks the model-discovery registration contract");
+    assert.ok(llmSource.includes("resolveModel("), "installed dsh-llm lacks the exact-model resolveModel contract");
+    assert.ok(llmSource.includes("imageRequestTarget("), "installed dsh-llm lacks the imageRequestTarget adapter contract");
+    assert.ok(llmSource.includes("static fromFailure("), "installed dsh-llm lacks LlmError.fromFailure");
+    assert.equal(llmSource.includes("assertUsableApiKey"), false, "installed dsh-llm still exports the removed API-key guard");
+    assert.ok(credentialsApiKeySource.includes("export function normalizeApiKey("), "installed dsh-credentials lacks normalizeApiKey");
+    assert.ok(attachmentTypes.includes("imageTargetBytes: number") && attachmentTypes.includes("maxImageBytes: number"), "installed ImageRequestTarget lacks the 0.3 byte-limit fields");
+    assert.ok(webServerSource.includes("?? 'required'"), "installed WebServer does not default route auth to required");
+    assert.ok(webServerSource.includes("auth?: WebAuthenticationRule"), "installed WebServer route lacks auth policy");
 
     const conversation = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/client.js") ?? "";
     const sidebar = readAsarFile(asar, "dsh/node_modules/@deepseek-ai/dsh-client-ui-sidebar/lib/client.js") ?? "";

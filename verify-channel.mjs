@@ -1,7 +1,8 @@
-// Regression checks for the Host RPC channel: the plugin must own its prefix on
-// the Host webServer instead of borrowing Connection internals (the removed
-// `fiber.store` rewrite broke against cordis 4.1.0 and answered HTTP 405).
+// Regression checks for the Host RPC channel: the plugin owns its prefix on
+// the Host webServer. DSH 0.3 WebServer performs route admission (default
+// required); Connection.requestRejection no longer exists.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createAccountRoute, endpointOf, installAccountData, accountTest } from "./host/accounts.js";
 
 const CHANNEL = "/dsh-subscription-management";
@@ -73,8 +74,7 @@ async function drive(route, request) {
         handler: async (endpoint, payload) => {
             calls.push([endpoint, payload]);
             return { ok: true, value: { endpoint, payload } };
-        },
-        reject: () => undefined
+        }
     });
 
     const notPost = await drive(route, makeRequest({ method: "GET", body: "" }));
@@ -109,24 +109,14 @@ async function drive(route, request) {
     assert.deepEqual(calls, [["auth/status", { vendor: "kimi" }]], "the handler receives the endpoint and payload");
 }
 
-// C. The trust fence is fail-closed: a rejection never reaches the handler.
+// C. DSH 0.3 route admission lives on WebServer, not on the removed Connection
+//    requestRejection API. The plugin must declare the protected policy itself.
 {
-    let called = false;
-    const route = createAccountRoute({
-        handler: async () => { called = true; return { ok: true, value: null }; },
-        reject: () => 401
-    });
-    const rejected = await drive(route, makeRequest({ body: envelope("auth/status") }));
-    assert.equal(rejected.status, 401, "a rejection must answer with its own status");
-    assert.equal(called, false, "a rejected request must not reach the handler");
-
-    const missingFence = createAccountRoute({
-        handler: async () => { called = true; return { ok: true, value: null }; },
-        reject: () => 503
-    });
-    const unavailable = await drive(missingFence, makeRequest({ body: envelope("auth/status") }));
-    assert.equal(unavailable.status, 503, "a missing Connection fence must fail closed");
-    assert.equal(called, false);
+    const accountsSource = readFileSync(new URL("./host/accounts.js", import.meta.url), "utf8");
+    assert.equal(accountsSource.includes("requestRejection"), false,
+        "must not depend on the removed Connection.requestRejection API");
+    assert.match(accountsSource, /webServer\.register\(\{[\s\S]*?auth:\s*"required"[\s\S]*?\}\)/,
+        "the Host RPC prefix must explicitly require WebServer admission");
 }
 
 // D. Oversized bodies are refused before the handler runs.
@@ -164,10 +154,6 @@ async function drive(route, request) {
                 return () => { disposed = true; };
             }
         },
-        get(name) {
-            if (name !== "connection") return undefined;
-            return { requestRejection: () => undefined };
-        },
         effect(execute) {
             return execute();
         }
@@ -189,6 +175,7 @@ async function drive(route, request) {
     const route = registrations[0];
     assert.equal(route.kind, "prefix", "the channel must claim a prefix route");
     assert.equal(route.path, CHANNEL, "the route path must be this plugin's channel");
+    assert.equal(route.auth, "required", "the RPC prefix must require authenticated WebServer admission");
     assert.equal(typeof route.handler, "function", "the route carries the RPC handler");
 
     process.env.DSH_PROFILE_DIR = `${process.cwd()}\\tmp\\verify-channel-profile`;
@@ -254,20 +241,9 @@ async function drive(route, request) {
             async set() {}
             async unset() {}
         }
-        class FakeConnection extends Service {
-            constructor(ctx) {
-                super(ctx, "connection");
-            }
-
-            requestRejection() {
-                return undefined;
-            }
-        }
-
         const root = new Context();
         root.plugin(FakeWebServer);
         root.plugin(FakeCredentials);
-        root.plugin(FakeConnection);
         await tick();
         await tick();
         installAccountData(root, undefined);
@@ -278,6 +254,7 @@ async function drive(route, request) {
         assert.equal(routes.length, 1, `cordis must receive exactly one route, got ${routes.length}`);
         assert.equal(routes[0].kind, "prefix");
         assert.equal(routes[0].path, CHANNEL);
+        assert.equal(routes[0].auth, "required");
 
         const answered = await drive(routes[0].handler, makeRequest({
             url: `${CHANNEL}/auth/api-key/get`,
@@ -301,8 +278,7 @@ async function drive(route, request) {
 {
     const { createServer } = await import("node:http");
     const route = createAccountRoute({
-        handler: async (endpoint, payload) => ({ ok: true, value: { endpoint, payload } }),
-        reject: (request) => (request.headers["x-test-deny"] === "1" ? 403 : undefined)
+        handler: async (endpoint, payload) => ({ ok: true, value: { endpoint, payload } })
     });
     const server = createServer((req, res) => {
         route(req, res).catch(() => {
@@ -326,13 +302,6 @@ async function drive(route, request) {
         assert.equal(result.rpcId, "rpc-test-1");
         assert.deepEqual(result.result, { ok: true, value: { endpoint: "auth/status", payload: { vendor: "kimi" } } });
 
-        const denied = await fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-test-deny": "1" },
-            body: envelope("auth/status")
-        });
-        assert.equal(denied.status, 403, "the fence status must reach the wire");
-
         const wrongMethod = await fetch(url, { method: "GET" });
         assert.equal(wrongMethod.status, 405, "GET must answer 405 over real HTTP");
         assert.equal(wrongMethod.headers.get("allow"), "POST");
@@ -352,6 +321,64 @@ async function drive(route, request) {
         assert.equal(longBody.status, 413, "the declared length over the limit must answer 413");
     } finally {
         await new Promise((resolve) => server.close(resolve));
+    }
+}
+
+// H. Real DSH 0.3 WebServer admission: the registered plugin prefix must be
+//    refused without an authorization decision and answer once admitted.
+{
+    const { Context, Service } = await import("@deepseek-ai/cordis");
+    const { WebServer } = await import("@deepseek-ai/dsh-host-webserver");
+    class FakeCredentials extends Service {
+        constructor(ctx) {
+            super(ctx, "credentials");
+        }
+        async resolve() {
+            return { value: JSON.stringify({ version: 1, kind: "api-key", secret: "sk-cordis-path" }), source: "test" };
+        }
+        async set() {}
+        async unset() {}
+    }
+    const root = new Context();
+    root.plugin(WebServer, { host: "127.0.0.1", port: 0, compression: "none" });
+    root.plugin(FakeCredentials);
+    try {
+        for (let attempt = 0; attempt < 100 && root.get("webServer")?.port === undefined; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const web = root.get("webServer");
+        assert.ok(web?.port !== undefined, "real DSH WebServer must bind an ephemeral port");
+        const url = `${web.getOrigin()}${CHANNEL}/auth/api-key/get`;
+        const body = envelope("auth/api-key/get", { vendor: "kimi" });
+        installAccountData(root, undefined);
+        for (let attempt = 0; attempt < 5; attempt += 1) await tick();
+
+        const unauthorized = await fetch(url, {
+            method: "POST", headers: { "content-type": "application/json" }, body
+        });
+        assert.equal(unauthorized.status, 503, "required admission must fail closed without an authorization decision");
+        assert.equal(await unauthorized.text(), "authentication unavailable");
+
+        const disposeAdmission = root.on("webserver/authorize", (request, policy) => {
+            if (policy === "required" && request.url.pathname.startsWith(CHANNEL)) {
+                return { kind: "allow", peer: { signal: new AbortController().signal } };
+            }
+            return undefined;
+        });
+        try {
+            const authorized = await fetch(url, {
+                method: "POST", headers: { "content-type": "application/json" }, body
+            });
+            assert.equal(authorized.status, 200, "an admitted request must reach the plugin RPC handler");
+            const answer = await authorized.json();
+            assert.equal(answer.type, "server-response");
+            assert.equal(answer.result.ok, true);
+            assert.equal(answer.result.value.apiKey, "sk-cordis-path");
+        } finally {
+            disposeAdmission?.();
+        }
+    } finally {
+        await root.fiber.dispose();
     }
 }
 

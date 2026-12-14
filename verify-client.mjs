@@ -1072,4 +1072,21 @@ const {
     await mountWithCordis({ includeLlm: false, delaySettingsMs: 1 });
 }
 
+// M. Real React 19 runtime: the rebuilt client factory must work with the
+//    React version the DSH 0.3 Web shell supplies (no bundled React copy).
+{
+    const React = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    assert.equal(React.version.startsWith("19."), true, `expected React 19, got ${React.version}`);
+    const realReact = captured.factory((id) => (id === "react" ? React : {}));
+    const rpc = { async call() { return { ok: true, value: { vendors: {} } }; } };
+    const markup = renderToStaticMarkup(React.createElement(realReact.__test.SubscriptionSettings, {
+        rpc, getRemote: () => undefined
+    }));
+    assert.equal(markup.includes("订阅管理"), true, "real React 19 must render the settings heading");
+    assert.equal(markup.includes("厂商管理") && markup.includes("模型管理"), true,
+        "real React 19 must render both subscription settings tabs");
+    assert.equal(markup.includes('data-dsh-plugin="dsh-subscription-management"'), true);
+}
+
 console.log("client subscription checks passed");
