@@ -2,9 +2,9 @@
  * Host entry for direct DeepSeek balance plus the subscription handler.
  * Subscription credentials, OAuth, and vendor usage live in host/subscriptions/*.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cachePath, log, recordStatus } from "./status.js";
+import { log, recordStatus, storageDir } from "./status.js";
 import { requestJson } from "./subscriptions/http.js";
 import { createSubscriptionHandler, ok } from "./subscriptions/index.js";
 import { SUBSCRIPTION_VENDORS } from "./subscriptions/catalog.js";
@@ -47,11 +47,12 @@ function beijingDayKey(now) {
 }
 
 function deepseekLedgerPath() {
-    return join(dirname(cachePath()), "deepseek-usage.json");
+    return join(storageDir(), "deepseek-usage.json");
 }
 
 const ledgerCache = new Map();
 const MAX_LEDGER_CACHE = 8;
+let ledgerWriteSeq = 0;
 
 function setLedgerCache(path, ledger) {
     if (ledgerCache.has(path)) ledgerCache.delete(path);
@@ -79,13 +80,18 @@ function readDeepseekLedger(path) {
 }
 
 function writeDeepseekLedger(path, ledger) {
+    let tmp;
     try {
         setLedgerCache(path, ledger);
         mkdirSync(dirname(path), { recursive: true });
-        const tmp = `${path}.tmp`;
+        tmp = `${path}.${process.pid}.${++ledgerWriteSeq}.tmp`;
         writeFileSync(tmp, JSON.stringify(ledger), "utf8");
         renameSync(tmp, path);
+        tmp = undefined;
     } catch {
+        if (tmp !== undefined) {
+            try { unlinkSync(tmp); } catch { /* ignore */ }
+        }
         // A failed ledger write must not hide the live balance.
     }
 }
@@ -173,7 +179,10 @@ async function deepseekAccountBalance(ctx) {
                 locale: String(process.env.DSH_LOCALE || "") || "zh_CN",
                 timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60
             }),
-            new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), 8000); })
+            new Promise((resolve) => {
+                timer = setTimeout(() => resolve(undefined), 8000);
+                timer.unref?.();
+            })
         ]);
         return accountBalanceFromWallets(result);
     } finally {
@@ -220,10 +229,14 @@ async function sharedDeepseekSnapshot(ctx, scope) {
 
 export function createHandler(ctx, scope, runtime) {
     const subscriptions = createSubscriptionHandler(scope, runtime);
-    return async (endpoint, payload) => {
+    const handler = async (endpoint, payload) => {
         if (endpoint === "deepseek") return ok(await sharedDeepseekSnapshot(ctx, scope));
         return subscriptions(endpoint, payload);
     };
+    handler.dispose = () => {
+        subscriptions.dispose?.();
+    };
+    return handler;
 }
 
 const ENDPOINT_SEGMENT = /^[A-Za-z0-9_$.-]+$/u;
@@ -264,7 +277,8 @@ async function readBody(request, limit = RPC_BODY_LIMIT) {
         if (received > limit) return undefined;
         chunks.push(buffer);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    if (chunks.length === 0) return "";
+    return (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)).toString("utf8");
 }
 
 /**
@@ -366,8 +380,10 @@ export function installAccountData(ctx, runtime) {
                 scope.effect(() => {
                     const attached = runtime?.attach(scope);
                     attached?.catch((error) => log(ctx, "warn", `provider runtime unavailable: ${error?.message ?? String(error)}`));
+                    const handler = createHandler(ctx, scope, runtime);
                     const route = createAccountRoute({
-                        handler: createHandler(ctx, scope, runtime)
+                        ctx,
+                        handler
                     });
                     const dispose = scope.webServer.register({
                         kind: "prefix",
@@ -376,7 +392,10 @@ export function installAccountData(ctx, runtime) {
                         handler: route
                     });
                     recordStatus("plugin", { phase: "route-registered", channel: ACCOUNT_CHANNEL });
-                    return dispose;
+                    return () => {
+                        handler.dispose?.();
+                        dispose?.();
+                    };
                 });
             } catch (error) {
                 recordStatus("plugin", { phase: "route-error", error: String(error?.message ?? error) });

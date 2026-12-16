@@ -199,6 +199,11 @@ async function preferredProtocomGroup(scope, vendor, runtime, requested) {
 
 export function createSubscriptionHandler(scope, runtime) {
     const usageCache = new Map();
+    const pruneUsageCache = (now = Date.now()) => {
+        for (const [key, entry] of usageCache) {
+            if (now - entry.at >= USAGE_CACHE_TTL_MS) usageCache.delete(key);
+        }
+    };
     const invalidateUsage = (vendorId) => {
         for (const key of usageCache.keys()) {
             if (key.startsWith(`${vendorId}:`)) usageCache.delete(key);
@@ -206,14 +211,17 @@ export function createSubscriptionHandler(scope, runtime) {
     };
     const readCachedUsage = async (vendor, group, force) => {
         const key = `${vendor.id}:${group ?? ""}`;
+        const now = Date.now();
         if (!force) {
             const cached = usageCache.get(key);
-            if (cached !== undefined && Date.now() - cached.at < USAGE_CACHE_TTL_MS) {
-                return cached.value;
+            if (cached !== undefined) {
+                if (now - cached.at < USAGE_CACHE_TTL_MS) return cached.value;
+                usageCache.delete(key);
             }
         }
         const fresh = await validateCurrent(scope, vendor, group, runtime, force);
         if (fresh?.verified === true) {
+            pruneUsageCache();
             if (usageCache.has(key)) usageCache.delete(key);
             usageCache.set(key, { value: fresh, at: Date.now() });
             while (usageCache.size > MAX_USAGE_CACHE_ENTRIES) {
@@ -227,7 +235,7 @@ export function createSubscriptionHandler(scope, runtime) {
         return fresh;
     };
 
-    return async (endpoint, payload) => {
+    const handler = async (endpoint, payload) => {
         try {
             const input = payload !== null && typeof payload === "object" ? payload : {};
             if (endpoint === "usage") {
@@ -356,6 +364,10 @@ export function createSubscriptionHandler(scope, runtime) {
             return badRequest(safeError(error));
         }
     };
+    handler.dispose = () => {
+        usageCache.clear();
+    };
+    return handler;
 }
 
 export const subscriptionHandlerTest = Object.freeze({

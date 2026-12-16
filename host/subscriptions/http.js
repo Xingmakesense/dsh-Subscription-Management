@@ -40,6 +40,7 @@ export async function requestJson(url, init = {}, timeoutMs = DEFAULT_TIMEOUT_MS
     const controller = new AbortController();
     const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
     const timer = setTimeout(() => controller.abort(), timeout);
+    timer.unref?.();
     try {
         let response;
         try {

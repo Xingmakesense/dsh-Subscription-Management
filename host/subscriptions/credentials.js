@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { optionalSubscriptionVendor, requireSubscriptionVendor, subscriptionVendor, vendorSupports } from "./catalog.js";
@@ -168,6 +168,8 @@ export async function readLastVerifiedVendor(scope) {
 }
 
 async function writeLastVerifiedVendor(scope, vendor) {
+    const active = await readLastVerifiedVendor(scope);
+    if (active?.id === vendor.id) return;
     const ref = await credentialRefFor(ACTIVE_VENDOR_REF);
     await scope.credentials.set(ref, vendor.id);
 }
@@ -335,17 +337,52 @@ export function parseCliCredential(vendor, document, path = "") {
     throw new SubscriptionCredentialError(`${vendor?.name ?? "厂商"} 不支持 CLI 导入`, "UNSUPPORTED");
 }
 
+const cliFileCache = new Map();
+const MAX_CLI_FILE_CACHE = 16;
+
+function cloneCliRecord(record) {
+    return {
+        ...record,
+        secret: record.secret !== null && typeof record.secret === "object"
+            ? { ...record.secret }
+            : record.secret
+    };
+}
+
 function readCliCredential(vendor, path) {
     try {
-        return parseCliCredential(vendor, JSON.parse(readFileSync(path, "utf8")), path);
+        const stat = statSync(path);
+        const cacheKey = `${vendor.id}\0${path}`;
+        const cached = cliFileCache.get(cacheKey);
+        if (cached !== undefined
+            && cached.mtimeMs === stat.mtimeMs
+            && cached.ctimeMs === stat.ctimeMs
+            && cached.size === stat.size
+            && cached.ino === stat.ino) {
+            return cloneCliRecord(cached.record);
+        }
+        const record = parseCliCredential(vendor, JSON.parse(readFileSync(path, "utf8")), path);
+        if (cliFileCache.has(cacheKey)) cliFileCache.delete(cacheKey);
+        cliFileCache.set(cacheKey, {
+            mtimeMs: stat.mtimeMs,
+            ctimeMs: stat.ctimeMs,
+            size: stat.size,
+            ino: stat.ino,
+            record
+        });
+        while (cliFileCache.size > MAX_CLI_FILE_CACHE) {
+            const oldest = cliFileCache.keys().next().value;
+            if (oldest === undefined) break;
+            cliFileCache.delete(oldest);
+        }
+        return cloneCliRecord(record);
     } catch (error) {
         if (error instanceof SubscriptionCredentialError) throw error;
         throw new SubscriptionCredentialError(`${vendor.name} CLI 凭据不可读，请重新运行 ${vendor.cli?.command ?? "官方登录"}`);
     }
 }
 
-export async function resolveVendorCredential(scope, vendor) {
-    const stored = await readStoredRecord(scope, vendor);
+function resolveFromStored(vendor, stored) {
     if (stored === undefined) return undefined;
     if (stored.kind === "cli-link") {
         const resolved = readCliCredential(vendor, stored.path);
@@ -358,6 +395,11 @@ export async function resolveVendorCredential(scope, vendor) {
         };
     }
     return stored;
+}
+
+export async function resolveVendorCredential(scope, vendor) {
+    const stored = await readStoredRecord(scope, vendor);
+    return resolveFromStored(vendor, stored);
 }
 
 export async function linkVendorCli(scope, vendor) {
@@ -535,16 +577,28 @@ export function credentialFromInput(vendor, kind, input) {
 export async function markVendorVerification(scope, vendor, resolved, { success, plan, error, verification }) {
     const stored = await readStoredRecord(scope, vendor);
     if (stored === undefined) return;
-    const next = {
-        ...stored,
-        verifiedFingerprint: success === true ? fingerprintCredential(resolved) : undefined,
-        verifiedAt: success === true ? Date.now() : undefined,
-        plan: success === true ? nonEmpty(plan) : stored.plan,
-        verification: success === true ? nonEmpty(verification) ?? "subscription" : stored.verification,
-        lastError: success === true ? undefined : nonEmpty(error) ?? "认证验证失败"
-    };
-    await writeStoredRecord(scope, vendor, next);
-    if (success === true) await writeLastVerifiedVendor(scope, vendor);
+    const verified = success === true;
+    const verifiedFingerprint = verified ? fingerprintCredential(resolved) : undefined;
+    const nextPlan = verified ? nonEmpty(plan) : stored.plan;
+    const nextVerification = verified ? nonEmpty(verification) ?? "subscription" : stored.verification;
+    const nextError = verified ? undefined : nonEmpty(error) ?? "认证验证失败";
+    const unchanged = stored.verifiedFingerprint === verifiedFingerprint
+        && stored.plan === nextPlan
+        && stored.verification === nextVerification
+        && stored.lastError === nextError
+        && (!verified || Number.isFinite(stored.verifiedAt));
+    if (!unchanged) {
+        const next = {
+            ...stored,
+            verifiedFingerprint,
+            verifiedAt: verified ? Date.now() : undefined,
+            plan: nextPlan,
+            verification: nextVerification,
+            lastError: nextError
+        };
+        await writeStoredRecord(scope, vendor, next);
+    }
+    if (verified) await writeLastVerifiedVendor(scope, vendor);
 }
 
 export async function markGroupVerification(scope, vendor, group, secret, { success, plan, accountName, error, verification }) {
@@ -553,23 +607,42 @@ export async function markGroupVerification(scope, vendor, group, secret, { succ
     if (stored?.kind !== "api-key-groups") return;
     const fingerprint = fingerprintCredential({ kind: "api-key", secret });
     const previous = stored.groupStates?.[group] ?? {};
-    const state = {
-        configured: true,
-        verified: success === true,
-        verifiedFingerprint: success === true ? fingerprint : undefined,
-        verifiedAt: success === true ? Date.now() : undefined,
-        plan: success === true ? nonEmpty(plan) : previous.plan,
-        accountName: success === true ? nonEmpty(accountName) : previous.accountName,
-        verification: success === true ? nonEmpty(verification) ?? "subscription" : previous.verification,
-        error: success === true ? undefined : nonEmpty(error) ?? "认证验证失败"
-    };
-    await writeStoredRecord(scope, vendor, {
-        ...stored,
-        lastGroup: group,
-        plan: success === true ? nonEmpty(plan) : stored.plan,
-        groupStates: { ...stored.groupStates, [group]: state }
-    });
-    if (success === true) await writeLastVerifiedVendor(scope, vendor);
+    const verified = success === true;
+    const nextFingerprint = verified ? fingerprint : undefined;
+    const nextPlan = verified ? nonEmpty(plan) : previous.plan;
+    const nextAccountName = verified ? nonEmpty(accountName) : previous.accountName;
+    const nextVerification = verified ? nonEmpty(verification) ?? "subscription" : previous.verification;
+    const nextError = verified ? undefined : nonEmpty(error) ?? "认证验证失败";
+    const nextRootPlan = verified ? nonEmpty(plan) : stored.plan;
+    const unchanged = stored.lastGroup === group
+        && stored.plan === nextRootPlan
+        && previous.configured === true
+        && previous.verified === verified
+        && previous.verifiedFingerprint === nextFingerprint
+        && previous.plan === nextPlan
+        && previous.accountName === nextAccountName
+        && previous.verification === nextVerification
+        && previous.error === nextError
+        && (!verified || Number.isFinite(previous.verifiedAt));
+    if (!unchanged) {
+        const state = {
+            configured: true,
+            verified,
+            verifiedFingerprint: nextFingerprint,
+            verifiedAt: verified ? Date.now() : undefined,
+            plan: nextPlan,
+            accountName: nextAccountName,
+            verification: nextVerification,
+            error: nextError
+        };
+        await writeStoredRecord(scope, vendor, {
+            ...stored,
+            lastGroup: group,
+            plan: nextRootPlan,
+            groupStates: { ...stored.groupStates, [group]: state }
+        });
+    }
+    if (verified) await writeLastVerifiedVendor(scope, vendor);
 }
 
 function groupedAuthStatus(vendor, stored) {
@@ -624,7 +697,7 @@ export async function vendorAuthStatus(scope, vendor, { includeApiConfig = true 
     if (stored.kind === "api-key-groups") return groupedAuthStatus(vendor, stored);
     let resolved;
     try {
-        resolved = await resolveVendorCredential(scope, vendor);
+        resolved = resolveFromStored(vendor, stored);
     } catch (error) {
         return {
             configured: true,

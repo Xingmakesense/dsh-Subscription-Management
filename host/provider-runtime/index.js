@@ -39,6 +39,20 @@ const ADAPTER_CLASSES = new Map([
 /** Every family this plugin mounts: relay families, OAuth subscriptions, and Mistral Vibe. */
 export const ALL_FAMILIES = Object.freeze([...FAMILIES, ...OAUTH_FAMILIES, MISTRAL_SUBSCRIPTION]);
 
+const PROVIDER_TO_FAMILY = new Map();
+const ORIGIN_TO_FAMILY = new Map();
+for (const family of ALL_FAMILIES) {
+    for (const key of family.keys ?? []) {
+        const provider = family.providerOf(key);
+        if (typeof provider === "string" && !PROVIDER_TO_FAMILY.has(provider)) {
+            PROVIDER_TO_FAMILY.set(provider, family);
+        }
+    }
+    if (typeof family.origin === "string" && !ORIGIN_TO_FAMILY.has(family.origin)) {
+        ORIGIN_TO_FAMILY.set(family.origin, family);
+    }
+}
+
 /** Keep the author's wire adapter with custom model support and no retries. */
 class SubscriptionAdapter extends ManagedProviderAdapter {
     providerRetryPolicy() {
@@ -47,7 +61,7 @@ class SubscriptionAdapter extends ManagedProviderAdapter {
 }
 
 function familyForProvider(provider) {
-    return ALL_FAMILIES.find((family) => family.groupOf(provider) !== undefined);
+    return PROVIDER_TO_FAMILY.get(provider) ?? ALL_FAMILIES.find((family) => family.groupOf(provider) !== undefined);
 }
 
 function familyForRequest(request, fallback) {
@@ -56,7 +70,7 @@ function familyForRequest(request, fallback) {
     if (typeof request?.baseURL === "string") {
         try {
             const origin = new URL(request.baseURL).origin;
-            const matched = ALL_FAMILIES.find((family) => family.origin === origin);
+            const matched = ORIGIN_TO_FAMILY.get(origin);
             if (matched !== undefined) return matched;
         } catch {
             // The author's discovery validator reports the malformed URL.
@@ -457,10 +471,21 @@ export function installProviderRuntime(ctx, readConfig) {
         });
         return () => {
             directoryHandle = undefined;
+            credentialScope = undefined;
             offVolatile?.();
             discovery();
             directory();
-            for (const state of states.values()) state.registration?.();
+            for (const state of states.values()) {
+                state.registration?.();
+                state.registration = undefined;
+                state.adapter.invalidateListings();
+                state.telemetry?.invalidate();
+                secrets.get(state.family.ns)?.clear();
+            }
+            recentGroups.clear();
+            configuredSignatures.clear();
+            oauthAccountIds.clear();
+            clearMistralEntitlementCache();
         };
     });
 

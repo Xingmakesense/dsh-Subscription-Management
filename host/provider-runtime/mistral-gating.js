@@ -127,6 +127,9 @@ export function vibeRemaining(entitlement) {
 }
 
 function setCachedEntitlement(key, value, now, ttlMs, keyDigest) {
+    for (const [entryKey, entry] of entitlementCache) {
+        if (now - entry.at >= entry.ttlMs) entitlementCache.delete(entryKey);
+    }
     if (entitlementCache.has(key)) entitlementCache.delete(key);
     entitlementCache.set(key, { value, at: now, ttlMs, keyDigest });
     while (entitlementCache.size > MAX_CACHE_ENTRIES) {
@@ -169,11 +172,14 @@ export async function resolveMistralEntitlement(
     const digest = apiKeyDigest(apiKey);
     const key = `${root}\0${digest}`;
     const existingCache = entitlementCache.get(key);
-    if (!force && existingCache !== undefined && now - existingCache.at < existingCache.ttlMs) {
-        // Refresh LRU position on read hit.
+    if (!force && existingCache !== undefined) {
+        if (now - existingCache.at < existingCache.ttlMs) {
+            // Refresh LRU position on read hit.
+            entitlementCache.delete(key);
+            entitlementCache.set(key, existingCache);
+            return existingCache.value;
+        }
         entitlementCache.delete(key);
-        entitlementCache.set(key, existingCache);
-        return existingCache.value;
     }
     const existing = entitlementInFlight.get(key);
     if (existing !== undefined) return existing;
@@ -181,6 +187,7 @@ export async function resolveMistralEntitlement(
     const pending = (async () => {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
+        timer.unref?.();
         try {
             const response = await fetch(`${root}/v1/billing/budget`, {
                 method: "GET",

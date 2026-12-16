@@ -114,24 +114,43 @@ export function toResolvedReasoning(reasoning) {
     };
 }
 
+const CUSTOM_MODELS_CACHE = new WeakMap();
+
+function cachedCustomModels(rawList) {
+    let cached = CUSTOM_MODELS_CACHE.get(rawList);
+    if (cached === undefined) {
+        const list = normalizeCustomModels(rawList);
+        const byId = new Map(list.map((entry) => [entry.id, entry]));
+        cached = { list, byId };
+        CUSTOM_MODELS_CACHE.set(rawList, cached);
+    }
+    return cached;
+}
+
 /**
  * Adapter base class adding per-group custom displayName & custom model catalogs
  * cleanly on top of ProtocomAdapter without mutating vendored protocom-api.js.
  */
 export class ManagedProviderAdapter extends ProtocomAdapter {
-    customModelsForGroup(groupKey) {
+    customModelsEntryForGroup(groupKey) {
         const section = this.config.rawSection?.() ?? {};
         const rawGroup = section.groups?.[groupKey];
         if (!Array.isArray(rawGroup?.models)) return undefined;
-        return normalizeCustomModels(rawGroup.models);
+        return cachedCustomModels(rawGroup.models);
+    }
+
+    customModelsForGroup(groupKey) {
+        return this.customModelsEntryForGroup(groupKey)?.list;
     }
 
     findCustomModel(groupKey, modelId) {
-        const models = this.customModelsForGroup(groupKey);
-        if (models === undefined) return undefined;
+        const entry = this.customModelsEntryForGroup(groupKey);
+        if (entry === undefined) return undefined;
         const raw = String(modelId ?? "");
+        const direct = entry.byId.get(raw);
+        if (direct !== undefined) return direct;
         const stripped = stripVariantId(raw);
-        return models.find((entry) => entry.id === raw) ?? models.find((entry) => entry.id === stripped);
+        return stripped === raw ? undefined : entry.byId.get(stripped);
     }
 
     customInputModalitiesFor(upstreamId) {

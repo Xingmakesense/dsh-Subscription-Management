@@ -165,6 +165,7 @@ async function pollMistralFlow(scope, flow) {
 }
 
 export function pollMistralLogin(scope, id) {
+    pruneFlows();
     const flow = typeof id === "string" ? flows.get(id) : undefined;
     if (flow === undefined) return Promise.resolve(terminalFlow(id, "expired"));
     if (flow.inFlight !== undefined) return flow.inFlight;
@@ -176,6 +177,7 @@ export function pollMistralLogin(scope, id) {
 }
 
 export function cancelMistralLogin(id) {
+    pruneFlows();
     const flow = typeof id === "string" ? flows.get(id) : undefined;
     if (flow !== undefined) {
         flow.cancelled = true;

@@ -14,7 +14,11 @@
         }
 
         function writeStoredList(key, value) {
-            try { window.localStorage.setItem(key, JSON.stringify([...new Set(value)])); } catch { /* optional */ }
+            try {
+                const serialized = JSON.stringify([...new Set(value)]);
+                if (window.localStorage.getItem(key) === serialized) return;
+                window.localStorage.setItem(key, serialized);
+            } catch { /* optional */ }
         }
 
         const LEGACY_VENDOR_ALIASES = Object.freeze({ gemini: "google", antigravity: "google" });
@@ -42,23 +46,33 @@
 
         function writeActiveVendor(vendor) {
             try {
-                if (vendor === undefined) window.localStorage.removeItem(SUBSCRIPTION_ACTIVE_KEY);
-                else window.localStorage.setItem(SUBSCRIPTION_ACTIVE_KEY, vendor);
+                const current = window.localStorage.getItem(SUBSCRIPTION_ACTIVE_KEY);
+                if (vendor === undefined) {
+                    if (current !== null) window.localStorage.removeItem(SUBSCRIPTION_ACTIVE_KEY);
+                } else if (current !== vendor) {
+                    window.localStorage.setItem(SUBSCRIPTION_ACTIVE_KEY, vendor);
+                }
             } catch {
                 // storage is optional
             }
         }
 
         function knownVendorIds(ids) {
-            const known = new Set(SUBSCRIPTION_VENDORS.map((vendor) => vendor.id));
-            return ids.filter((id) => known.has(id));
+            return ids.filter((id) => VENDOR_BY_ID.has(id));
         }
 
         function vendorOrder(hidden) {
-            const known = new Set(SUBSCRIPTION_VENDORS.map((vendor) => vendor.id));
-            const stored = readStoredList(SUBSCRIPTION_ORDER_KEY).filter((id) => known.has(id));
-            const rest = SUBSCRIPTION_VENDORS.map((vendor) => vendor.id).filter((id) => !stored.includes(id));
-            return [...stored, ...rest].filter((id) => !hidden.includes(id));
+            const hiddenSet = new Set(hidden);
+            const stored = readStoredList(SUBSCRIPTION_ORDER_KEY).filter((id) => VENDOR_BY_ID.has(id));
+            const storedSet = new Set(stored);
+            const ordered = [];
+            for (const id of stored) {
+                if (!hiddenSet.has(id)) ordered.push(id);
+            }
+            for (const vendor of SUBSCRIPTION_VENDORS) {
+                if (!storedSet.has(vendor.id) && !hiddenSet.has(vendor.id)) ordered.push(vendor.id);
+            }
+            return ordered;
         }
 
         function reorderVendor(order, from, to) {
@@ -98,11 +112,18 @@
         }
 
         function nearestQuotaWindow(usage, now = Date.now()) {
-            const rows = [usage?.summary, ...Array.isArray(usage?.limits) ? usage.limits : []]
-                .filter((row) => row !== null && typeof row === "object" && Number.isFinite(Date.parse(row.resetAt)))
-                .filter((row) => Date.parse(row.resetAt) > now)
-                .sort((left, right) => Date.parse(left.resetAt) - Date.parse(right.resetAt));
-            return rows[0];
+            const candidates = [usage?.summary, ...(Array.isArray(usage?.limits) ? usage.limits : [])];
+            let bestRow;
+            let bestTime = Infinity;
+            for (const row of candidates) {
+                if (row === null || typeof row !== "object") continue;
+                const time = Date.parse(row.resetAt);
+                if (Number.isFinite(time) && time > now && time < bestTime) {
+                    bestTime = time;
+                    bestRow = row;
+                }
+            }
+            return bestRow;
         }
 
         function formatSummaryReset(value) {
@@ -231,7 +252,15 @@
             const summaryGeneration = react.useRef(0);
             const dragId = react.useRef(undefined);
             const hoverTimer = react.useRef(undefined);
+            const copyTimer = react.useRef(undefined);
             const activeSignature = react.useRef("");
+
+            react.useEffect(() => () => {
+                if (typeof window !== "undefined") {
+                    window.clearTimeout(hoverTimer.current);
+                    window.clearTimeout(copyTimer.current);
+                }
+            }, []);
 
             const call = react.useCallback((endpoint, payload = {}) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
@@ -263,7 +292,9 @@
                 if (signature === activeSignature.current) return;
                 activeSignature.current = signature;
                 writeActiveVendor(connected[0]);
-                window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
+                if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+                    window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
+                }
             }, [accounts, order]);
 
             react.useEffect(() => {
@@ -501,7 +532,8 @@
                 try {
                     await navigator.clipboard.writeText(key);
                     setCopiedKey(vendor.id);
-                    window.setTimeout(() => setCopiedKey((current) => current === vendor.id ? undefined : current), 1200);
+                    window.clearTimeout(copyTimer.current);
+                    copyTimer.current = window.setTimeout(() => setCopiedKey((current) => current === vendor.id ? undefined : current), 1200);
                 } catch {
                     setError("复制失败，请检查浏览器剪贴板权限");
                 }

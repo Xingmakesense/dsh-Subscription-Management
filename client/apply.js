@@ -20,6 +20,7 @@
                     if (typeof scope.inject !== "function") return;
                     try {
                         scope.inject(["remote", serviceKey], (remoteScope) => {
+                            if (disposed) return undefined;
                             const serviceName = serviceKey.slice("remote.".length);
                             let value;
                             try {
@@ -70,8 +71,16 @@
                         ...(llm !== undefined ? { llm } : {})
                     };
                 };
+                const clearTimers = () => {
+                    for (const timer of timers) clearTimeout(timer);
+                    timers.length = 0;
+                };
                 const install = () => {
-                    if (disposed || (disposeBalance !== undefined && disposeSettings !== undefined)) return true;
+                    if (disposed) return true;
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) {
+                        clearTimers();
+                        return true;
+                    }
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -96,6 +105,7 @@
                             inject: () => ({ rpc, getRemote })
                         }, SubscriptionSettings));
                     }
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) clearTimers();
                     return true;
                 };
                 if (!install()) {
@@ -107,7 +117,7 @@
                     disposed = true;
                     remoteSettings = undefined;
                     remoteLlm = undefined;
-                    for (const timer of timers) clearTimeout(timer);
+                    clearTimers();
                     try { disposeSettings?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };

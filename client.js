@@ -32,436 +32,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
         //#region client/subscription-catalog.js
 // Generated from subscriptions.json by scripts/build-client.mjs.
-        const SUBSCRIPTION_VENDORS = Object.freeze([
-  {
-    "id": "kimi",
-    "name": "Kimi",
-    "plan": "Kimi Code",
-    "methods": [
-      "device",
-      "api-key"
-    ],
-    "usage": "kimi",
-    "api": "open",
-    "host": "kimi.com",
-    "consoleUrl": "https://www.kimi.com/code",
-    "authHint": "使用 Kimi Code 订阅 API Key，或通过设备授权登录。请在 Kimi Code 控制台自行创建订阅 API Key。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "kimi",
-      "moonshot",
-      "kimi-code",
-      "moonshotai"
-    ],
-    "quotaSource": "official"
-  },
-  {
-    "id": "chatgpt",
-    "name": "ChatGPT",
-    "plan": "ChatGPT Plus / Codex",
-    "methods": [
-      "cli",
-      "oauth"
-    ],
-    "usage": "chatgpt",
-    "api": "closed",
-    "apiConfig": false,
-    "host": "chatgpt.com",
-    "consoleUrl": "https://chatgpt.com/codex",
-    "cli": {
-      "kind": "codex",
-      "label": "Codex CLI",
-      "command": "codex login"
-    },
-    "authHint": "推荐先运行 codex login，再导入 Codex CLI 凭据；也可粘贴 auth.json 中的 tokens。认证成功后本插件会把你的 ChatGPT 订阅挂成原生 provider（codex-subscription），模型直接可选。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "codex-subscription"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "glm",
-    "name": "GLM",
-    "plan": "GLM Coding Plan",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "glm",
-    "api": "open",
-    "host": "z.ai",
-    "consoleUrl": "https://z.ai/manage-apikey/apikey-list",
-    "authHint": "使用 Z.ai / GLM Coding Plan 控制台创建的 API Key：Z.ai 的 Standard Key 与 Coding Plan Key 分开计费，用错 Key 不会消耗订阅额度。第三方中转商提供的 GLM 模型不属于该订阅。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "glm",
-      "zai",
-      "z.ai",
-      "zhipu",
-      "bigmodel",
-      "glm-coding"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "qwen",
-    "name": "Qwen",
-    "plan": "Qwen Coding Plan",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "qwen",
-    "api": "open",
-    "host": "alibabacloud.com",
-    "consoleUrl": "https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan#/efm/coding_plan",
-    "authHint": "使用 Alibaba Coding Plan / DashScope API Key；部分中国区账号仍可能要求控制台会话。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "qwen",
-      "dashscope",
-      "alibaba",
-      "aliyun",
-      "tongyi",
-      "bailian"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "claude",
-    "name": "Claude",
-    "plan": "Claude Pro / Max",
-    "methods": [
-      "cli",
-      "oauth"
-    ],
-    "usage": "claude",
-    "api": "closed",
-    "apiConfig": false,
-    "host": "claude.ai",
-    "consoleUrl": "https://claude.ai/settings/usage",
-    "cli": {
-      "kind": "claude",
-      "label": "Claude Code",
-      "command": "claude login"
-    },
-    "authHint": "推荐先运行 claude login，再导入 Claude Code 凭据。认证成功后本插件会把你的 Claude 订阅挂成原生 provider（claude-subscription），模型直接可选。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "claude-subscription"
-    ],
-    "quotaSource": "official"
-  },
-  {
-    "id": "google",
-    "name": "Google / Antigravity",
-    "plan": "Gemini / Antigravity",
-    "methods": [
-      "cli",
-      "oauth"
-    ],
-    "usage": "google",
-    "api": "closed",
-    "apiConfig": false,
-    "host": "google.com",
-    "hosts": [
-      "google.com",
-      "antigravity.google"
-    ],
-    "consoleUrl": "https://antigravity.google",
-    "cli": {
-      "kind": "google",
-      "label": "Antigravity / Gemini CLI",
-      "command": "agy / gemini"
-    },
-    "authHint": "已合并 Google Antigravity（agy）与 Gemini CLI（gemini）数据源：支持自动导入 ~/.gemini/antigravity-cli/antigravity-oauth-token 或 ~/.gemini/oauth_creds.json，也可粘贴完整 OAuth token JSON（Windows 的 agy 凭据通常在“凭据管理器”的 gemini:antigravity 条目中）。额度会按凭据来源自动读取 Antigravity 5小时/周窗口或 Gemini Code Assist 额度。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "google",
-      "gemini",
-      "google-gemini",
-      "gemini-cli",
-      "antigravity",
-      "agy",
-      "google-antigravity",
-      "gemini-antigravity"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "mistral",
-    "name": "Mistral",
-    "plan": "Mistral Vibe / Pro / Team",
-    "methods": [
-      "device",
-      "api-key"
-    ],
-    "usage": "mistral",
-    "api": "open",
-    "host": "mistral.ai",
-    "consoleUrl": "https://console.mistral.ai/api-keys",
-    "authHint": "支持“使用 Mistral 浏览器登录”一键换取 Vibe Key，或在 console.mistral.ai 创建 API Key 粘贴。认证成功后本插件会直接挂载原生直连 provider（mistral-subscription），零本地代理直连 api.mistral.ai，并对有 Vibe 额度的账号自动走 Vibe 额度池（不破坏缓存命中），纯 Studio API Key 保持原样不劫持。",
-    "modelSetup": "auto",
-    "quotaKind": "amount",
-    "providerIds": [
-      "mistral",
-      "mistral-subscription",
-      "mistral-vibe",
-      "mistral-vibecode",
-      "mistralai",
-      "codestral",
-      "mistral-code",
-      "vibe",
-      "vibecode"
-    ],
-    "quotaSource": "official"
-  },
-  {
-    "id": "devin",
-    "name": "Devin",
-    "plan": "Devin 订阅",
-    "methods": [
-      "session"
-    ],
-    "usage": "devin",
-    "api": "closed",
-    "apiConfig": false,
-    "host": "devin.ai",
-    "consoleUrl": "https://app.devin.ai",
-    "authHint": "先运行 devin auth login，粘贴 devin-session-token$ 开头的会话 Token。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "devin",
-      "cognition"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "kilo",
-    "name": "Kilo",
-    "plan": "Kilo Credits",
-    "methods": [
-      "api-key",
-      "cli"
-    ],
-    "usage": "kilo",
-    "api": "open",
-    "host": "kilo.ai",
-    "consoleUrl": "https://app.kilo.ai",
-    "cli": {
-      "kind": "kilo",
-      "label": "Kilo CLI",
-      "command": "kilo auth login"
-    },
-    "authHint": "使用 app.kilo.ai 的 API Token，或先运行 kilo auth login 后导入 CLI 会话。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "kilo",
-      "kilocode"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "kiro",
-    "name": "Kiro",
-    "plan": "Kiro 订阅",
-    "methods": [
-      "cli",
-      "oauth"
-    ],
-    "usage": "kiro",
-    "api": "open",
-    "host": "kiro.dev",
-    "consoleUrl": "https://kiro.dev",
-    "cli": {
-      "kind": "kiro",
-      "label": "Kiro",
-      "command": "kiro-cli login"
-    },
-    "authHint": "导入 kiro-auth-token.json 或粘贴 OAuth JSON。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "kiro",
-      "codewhisperer"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "cerebras",
-    "name": "Cerebras",
-    "plan": "Cerebras Code",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "cerebras",
-    "api": "open",
-    "host": "cerebras.ai",
-    "consoleUrl": "https://cloud.cerebras.ai",
-    "authHint": "使用 Cerebras API Key，并用它验证账号可用性。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "cerebras",
-      "cerebras-code"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "minimax",
-    "name": "MiniMax",
-    "plan": "MiniMax M Plan",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "minimax",
-    "api": "open",
-    "host": "minimax.io",
-    "consoleUrl": "https://platform.minimax.io",
-    "authHint": "使用 MiniMax Token Plan API Key；全球版与中国区会按响应自动尝试。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "minimax",
-      "minimaxi"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "trae",
-    "name": "Trae",
-    "plan": "Trae 订阅",
-    "methods": [
-      "cookie"
-    ],
-    "usage": "trae",
-    "api": "closed",
-    "apiConfig": false,
-    "host": "trae.cn",
-    "consoleUrl": "https://www.trae.cn",
-    "authHint": "登录 trae.cn 后，粘贴 API 仪表盘请求中的 Cookie。短期交换 Token 仅在 Host 内使用，不保存。",
-    "modelSetup": "manual",
-    "quotaKind": "percent",
-    "providerIds": [
-      "trae",
-      "traecn"
-    ],
-    "quotaSource": "community"
-  },
-  {
-    "id": "protocom",
-    "name": "Protocom",
-    "plan": "Protocom 官方 API",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "protocom",
-    "api": "open",
-    "host": "protocom.org",
-    "consoleUrl": "https://relay.protocom.org",
-    "authHint": "分别填写需要启用的 Protocom 分组 API Key；模型、协议、图片和档位在 DSH 原生模型设置中管理。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "protocom",
-      "protocom-aggregate",
-      "protocom-codex",
-      "protocom-stepfun",
-      "protocom-grok"
-    ],
-    "groups": [
-      {
-        "id": "aggregate",
-        "name": "Aggregate",
-        "plan": "Protocom Aggregate"
-      },
-      {
-        "id": "codex",
-        "name": "Codex",
-        "plan": "Protocom Codex"
-      },
-      {
-        "id": "stepfun",
-        "name": "StepFun",
-        "plan": "Protocom StepFun"
-      },
-      {
-        "id": "grok",
-        "name": "Grok",
-        "plan": "Protocom Grok"
-      }
-    ],
-    "quotaSource": "vendor"
-  },
-  {
-    "id": "opencode-go",
-    "name": "OpenCode Go",
-    "plan": "OpenCode Go 订阅",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "opencode-go",
-    "api": "open",
-    "host": "opencode.ai",
-    "consoleUrl": "https://opencode.ai/zen/go",
-    "authHint": "使用 OpenCode Go 订阅 API Key。模型与上下文档位在 DSH 原生模型设置中管理。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "opencode-go",
-      "opencode-go-sub"
-    ],
-    "quotaSource": "vendor"
-  },
-  {
-    "id": "commandcode",
-    "name": "Command Code",
-    "plan": "Command Code 订阅",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "commandcode",
-    "api": "open",
-    "host": "commandcode.ai",
-    "consoleUrl": "https://commandcode.ai",
-    "authHint": "使用 Command Code 订阅 API Key。套餐可用模型由厂商账户信息决定。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "commandcode",
-      "command-code"
-    ],
-    "quotaSource": "vendor"
-  },
-  {
-    "id": "clinepass",
-    "name": "ClinePass",
-    "plan": "ClinePass 订阅",
-    "methods": [
-      "api-key"
-    ],
-    "usage": "clinepass",
-    "api": "open",
-    "host": "cline.bot",
-    "consoleUrl": "https://cline.bot",
-    "authHint": "使用 ClinePass 订阅 API Key。",
-    "modelSetup": "auto",
-    "quotaKind": "percent",
-    "providerIds": [
-      "clinepass",
-      "cline-pass"
-    ],
-    "quotaSource": "none"
-  }
-]
-);
+        const SUBSCRIPTION_VENDORS = Object.freeze([{"id":"kimi","name":"Kimi","plan":"Kimi Code","methods":["device","api-key"],"usage":"kimi","api":"open","host":"kimi.com","consoleUrl":"https://www.kimi.com/code","authHint":"使用 Kimi Code 订阅 API Key，或通过设备授权登录。请在 Kimi Code 控制台自行创建订阅 API Key。","modelSetup":"manual","quotaKind":"percent","providerIds":["kimi","moonshot","kimi-code","moonshotai"],"quotaSource":"official"},{"id":"chatgpt","name":"ChatGPT","plan":"ChatGPT Plus / Codex","methods":["cli","oauth"],"usage":"chatgpt","api":"closed","apiConfig":false,"host":"chatgpt.com","consoleUrl":"https://chatgpt.com/codex","cli":{"kind":"codex","label":"Codex CLI","command":"codex login"},"authHint":"推荐先运行 codex login，再导入 Codex CLI 凭据；也可粘贴 auth.json 中的 tokens。认证成功后本插件会把你的 ChatGPT 订阅挂成原生 provider（codex-subscription），模型直接可选。","modelSetup":"auto","quotaKind":"percent","providerIds":["codex-subscription"],"quotaSource":"community"},{"id":"glm","name":"GLM","plan":"GLM Coding Plan","methods":["api-key"],"usage":"glm","api":"open","host":"z.ai","consoleUrl":"https://z.ai/manage-apikey/apikey-list","authHint":"使用 Z.ai / GLM Coding Plan 控制台创建的 API Key：Z.ai 的 Standard Key 与 Coding Plan Key 分开计费，用错 Key 不会消耗订阅额度。第三方中转商提供的 GLM 模型不属于该订阅。","modelSetup":"manual","quotaKind":"percent","providerIds":["glm","zai","z.ai","zhipu","bigmodel","glm-coding"],"quotaSource":"community"},{"id":"qwen","name":"Qwen","plan":"Qwen Coding Plan","methods":["api-key"],"usage":"qwen","api":"open","host":"alibabacloud.com","consoleUrl":"https://modelstudio.console.alibabacloud.com/ap-southeast-1/?tab=coding-plan#/efm/coding_plan","authHint":"使用 Alibaba Coding Plan / DashScope API Key；部分中国区账号仍可能要求控制台会话。","modelSetup":"manual","quotaKind":"percent","providerIds":["qwen","dashscope","alibaba","aliyun","tongyi","bailian"],"quotaSource":"community"},{"id":"claude","name":"Claude","plan":"Claude Pro / Max","methods":["cli","oauth"],"usage":"claude","api":"closed","apiConfig":false,"host":"claude.ai","consoleUrl":"https://claude.ai/settings/usage","cli":{"kind":"claude","label":"Claude Code","command":"claude login"},"authHint":"推荐先运行 claude login，再导入 Claude Code 凭据。认证成功后本插件会把你的 Claude 订阅挂成原生 provider（claude-subscription），模型直接可选。","modelSetup":"auto","quotaKind":"percent","providerIds":["claude-subscription"],"quotaSource":"official"},{"id":"google","name":"Google / Antigravity","plan":"Gemini / Antigravity","methods":["cli","oauth"],"usage":"google","api":"closed","apiConfig":false,"host":"google.com","hosts":["google.com","antigravity.google"],"consoleUrl":"https://antigravity.google","cli":{"kind":"google","label":"Antigravity / Gemini CLI","command":"agy / gemini"},"authHint":"已合并 Google Antigravity（agy）与 Gemini CLI（gemini）数据源：支持自动导入 ~/.gemini/antigravity-cli/antigravity-oauth-token 或 ~/.gemini/oauth_creds.json，也可粘贴完整 OAuth token JSON（Windows 的 agy 凭据通常在“凭据管理器”的 gemini:antigravity 条目中）。额度会按凭据来源自动读取 Antigravity 5小时/周窗口或 Gemini Code Assist 额度。","modelSetup":"manual","quotaKind":"percent","providerIds":["google","gemini","google-gemini","gemini-cli","antigravity","agy","google-antigravity","gemini-antigravity"],"quotaSource":"community"},{"id":"mistral","name":"Mistral","plan":"Mistral Vibe / Pro / Team","methods":["device","api-key"],"usage":"mistral","api":"open","host":"mistral.ai","consoleUrl":"https://console.mistral.ai/api-keys","authHint":"支持“使用 Mistral 浏览器登录”一键换取 Vibe Key，或在 console.mistral.ai 创建 API Key 粘贴。认证成功后本插件会直接挂载原生直连 provider（mistral-subscription），零本地代理直连 api.mistral.ai，并对有 Vibe 额度的账号自动走 Vibe 额度池（不破坏缓存命中），纯 Studio API Key 保持原样不劫持。","modelSetup":"auto","quotaKind":"amount","providerIds":["mistral","mistral-subscription","mistral-vibe","mistral-vibecode","mistralai","codestral","mistral-code","vibe","vibecode"],"quotaSource":"official"},{"id":"devin","name":"Devin","plan":"Devin 订阅","methods":["session"],"usage":"devin","api":"closed","apiConfig":false,"host":"devin.ai","consoleUrl":"https://app.devin.ai","authHint":"先运行 devin auth login，粘贴 devin-session-token$ 开头的会话 Token。","modelSetup":"manual","quotaKind":"percent","providerIds":["devin","cognition"],"quotaSource":"community"},{"id":"kilo","name":"Kilo","plan":"Kilo Credits","methods":["api-key","cli"],"usage":"kilo","api":"open","host":"kilo.ai","consoleUrl":"https://app.kilo.ai","cli":{"kind":"kilo","label":"Kilo CLI","command":"kilo auth login"},"authHint":"使用 app.kilo.ai 的 API Token，或先运行 kilo auth login 后导入 CLI 会话。","modelSetup":"manual","quotaKind":"percent","providerIds":["kilo","kilocode"],"quotaSource":"community"},{"id":"kiro","name":"Kiro","plan":"Kiro 订阅","methods":["cli","oauth"],"usage":"kiro","api":"open","host":"kiro.dev","consoleUrl":"https://kiro.dev","cli":{"kind":"kiro","label":"Kiro","command":"kiro-cli login"},"authHint":"导入 kiro-auth-token.json 或粘贴 OAuth JSON。","modelSetup":"manual","quotaKind":"percent","providerIds":["kiro","codewhisperer"],"quotaSource":"community"},{"id":"cerebras","name":"Cerebras","plan":"Cerebras Code","methods":["api-key"],"usage":"cerebras","api":"open","host":"cerebras.ai","consoleUrl":"https://cloud.cerebras.ai","authHint":"使用 Cerebras API Key，并用它验证账号可用性。","modelSetup":"manual","quotaKind":"percent","providerIds":["cerebras","cerebras-code"],"quotaSource":"community"},{"id":"minimax","name":"MiniMax","plan":"MiniMax M Plan","methods":["api-key"],"usage":"minimax","api":"open","host":"minimax.io","consoleUrl":"https://platform.minimax.io","authHint":"使用 MiniMax Token Plan API Key；全球版与中国区会按响应自动尝试。","modelSetup":"manual","quotaKind":"percent","providerIds":["minimax","minimaxi"],"quotaSource":"community"},{"id":"trae","name":"Trae","plan":"Trae 订阅","methods":["cookie"],"usage":"trae","api":"closed","apiConfig":false,"host":"trae.cn","consoleUrl":"https://www.trae.cn","authHint":"登录 trae.cn 后，粘贴 API 仪表盘请求中的 Cookie。短期交换 Token 仅在 Host 内使用，不保存。","modelSetup":"manual","quotaKind":"percent","providerIds":["trae","traecn"],"quotaSource":"community"},{"id":"protocom","name":"Protocom","plan":"Protocom 官方 API","methods":["api-key"],"usage":"protocom","api":"open","host":"protocom.org","consoleUrl":"https://relay.protocom.org","authHint":"分别填写需要启用的 Protocom 分组 API Key；模型、协议、图片和档位在 DSH 原生模型设置中管理。","modelSetup":"auto","quotaKind":"percent","providerIds":["protocom","protocom-aggregate","protocom-codex","protocom-stepfun","protocom-grok"],"groups":[{"id":"aggregate","name":"Aggregate","plan":"Protocom Aggregate"},{"id":"codex","name":"Codex","plan":"Protocom Codex"},{"id":"stepfun","name":"StepFun","plan":"Protocom StepFun"},{"id":"grok","name":"Grok","plan":"Protocom Grok"}],"quotaSource":"vendor"},{"id":"opencode-go","name":"OpenCode Go","plan":"OpenCode Go 订阅","methods":["api-key"],"usage":"opencode-go","api":"open","host":"opencode.ai","consoleUrl":"https://opencode.ai/zen/go","authHint":"使用 OpenCode Go 订阅 API Key。模型与上下文档位在 DSH 原生模型设置中管理。","modelSetup":"auto","quotaKind":"percent","providerIds":["opencode-go","opencode-go-sub"],"quotaSource":"vendor"},{"id":"commandcode","name":"Command Code","plan":"Command Code 订阅","methods":["api-key"],"usage":"commandcode","api":"open","host":"commandcode.ai","consoleUrl":"https://commandcode.ai","authHint":"使用 Command Code 订阅 API Key。套餐可用模型由厂商账户信息决定。","modelSetup":"auto","quotaKind":"percent","providerIds":["commandcode","command-code"],"quotaSource":"vendor"},{"id":"clinepass","name":"ClinePass","plan":"ClinePass 订阅","methods":["api-key"],"usage":"clinepass","api":"open","host":"cline.bot","consoleUrl":"https://cline.bot","authHint":"使用 ClinePass 订阅 API Key。","modelSetup":"auto","quotaKind":"percent","providerIds":["clinepass","cline-pass"],"quotaSource":"none"}]);
         const VENDOR_BY_ID = new Map(SUBSCRIPTION_VENDORS.map((vendor) => [vendor.id, vendor]));
 
         /** Closed vendors default to manual API storage; `apiConfig: false` opts out. */
@@ -511,6 +82,12 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         const VENDOR_ROUTE_IDS = new Map(
             SUBSCRIPTION_VENDORS.map((vendor) => [vendor.id, buildRouteIds(vendor)])
         );
+        const VENDOR_BY_ROUTE_ID = new Map();
+        for (const vendor of SUBSCRIPTION_VENDORS) {
+            for (const routeId of VENDOR_ROUTE_IDS.get(vendor.id) ?? []) {
+                if (!VENDOR_BY_ROUTE_ID.has(routeId)) VENDOR_BY_ROUTE_ID.set(routeId, vendor.id);
+            }
+        }
 
         // Unambiguous API hosts only. Shared consumer platforms (google.com,
         // claude.ai, chatgpt.com) are omitted so standard API-key providers
@@ -573,14 +150,25 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         function vendorForExactProvider(provider) {
             const route = typeof provider === "string" ? provider.trim().toLowerCase() : "";
             if (route.length === 0) return undefined;
-            return SUBSCRIPTION_VENDORS.find((vendor) => providerRouteIds(vendor).includes(route))?.id;
+            return VENDOR_BY_ROUTE_ID.get(route);
         }
 
         function vendorForProviderWords(provider) {
             const words = providerWords(provider);
             if (words.length === 0) return undefined;
-            return SUBSCRIPTION_VENDORS.find((vendor) =>
-                providerRouteIds(vendor).some((id) => words.includes(id)))?.id;
+            let bestVendor;
+            let bestIndex = Infinity;
+            for (const word of words) {
+                const candidate = VENDOR_BY_ROUTE_ID.get(word);
+                if (candidate === undefined) continue;
+                const index = VENDOR_ORDER_INDEX.get(candidate) ?? Infinity;
+                if (index < bestIndex) {
+                    bestIndex = index;
+                    bestVendor = candidate;
+                    if (bestIndex === 0) break;
+                }
+            }
+            return bestVendor;
         }
 
         /**
@@ -634,12 +222,18 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         function providerRouteTable(described, configurableProviders) {
             const table = new Map();
             const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
-            if (!Array.isArray(configurableProviders)) return table;
+            if (!Array.isArray(configurableProviders) || namespaces.length === 0) return table;
+            const namespaceValues = new Map();
+            for (const namespace of namespaces) {
+                if (typeof namespace?.ns === "string" && !namespaceValues.has(namespace.ns)) {
+                    namespaceValues.set(namespace.ns, namespace.value);
+                }
+            }
             for (const entry of configurableProviders) {
                 const provider = entry?.provider;
                 if (typeof provider !== "string" || provider.length === 0) continue;
-                let profile = namespaces.find((namespace) => namespace?.ns === entry.settingsNs)?.value
-                    ?? namespaces.find((namespace) => namespace?.ns === `include:${entry.settingsNs}`)?.value;
+                let profile = namespaceValues.get(entry.settingsNs)
+                    ?? namespaceValues.get(`include:${entry.settingsNs}`);
                 for (const key of Array.isArray(entry.settingsPath) ? entry.settingsPath : []) {
                     profile = profile !== null && typeof profile === "object" ? profile[key] : undefined;
                 }
@@ -732,11 +326,23 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         function activeSessionIdOf(state) {
             const explicit = state?.activeSessionId ?? state?.selectedSessionId ?? state?.currentSessionId;
             if (typeof explicit === "string" && explicit.length > 0) return explicit;
-            const sessions = Object.values(state?.byId ?? {});
-            const current = sessions.find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
-                ?? sessions.find((session) => session?.active === true || session?.focused === true)
-                ?? sessions.find((session) => session?.id !== undefined && session?.running === true);
-            return current?.id;
+            const byId = state?.byId;
+            if (byId === null || typeof byId !== "object") return undefined;
+            let activeFallback;
+            let runningFallback;
+            for (const key in byId) {
+                if (!Object.hasOwn(byId, key)) continue;
+                const session = byId[key];
+                if (session === null || typeof session !== "object") continue;
+                if ((session.retainedBy?.mainView ?? 0) > 0) return session.id;
+                if (activeFallback === undefined && (session.active === true || session.focused === true)) {
+                    activeFallback = session.id;
+                }
+                if (runningFallback === undefined && session.id !== undefined && session.running === true) {
+                    runningFallback = session.id;
+                }
+            }
+            return activeFallback ?? runningFallback;
         }
 
         function unwrapRawSelection(raw) {
@@ -1320,6 +926,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 // Sidebar card: subscription quota above, DeepSeek balance/today below.
         const DEEPSEEK_FALLBACK_CURRENCY = "CNY";
         const CURRENCY_FORMATTERS = new Map();
+        const MAX_CURRENCY_FORMATTERS = 16;
         const EMPTY_CONFIGURED_LIST = Object.freeze([]);
 
         function formatQuotaPercent(percent) {
@@ -1334,6 +941,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 if (formatter === undefined) {
                     formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: code });
                     CURRENCY_FORMATTERS.set(code, formatter);
+                    while (CURRENCY_FORMATTERS.size > MAX_CURRENCY_FORMATTERS) {
+                        const oldest = CURRENCY_FORMATTERS.keys().next().value;
+                        if (oldest === undefined) break;
+                        CURRENCY_FORMATTERS.delete(oldest);
+                    }
                 }
                 return formatter.format(amount);
             } catch {
@@ -1720,11 +1332,25 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 `;
 
         function runningSessionIds(state) {
-            return Object.entries(state?.byId ?? {})
-                .filter(([, session]) => session?.running === true)
-                .map(([id]) => id)
-                .sort()
-                .join(",");
+            const byId = state?.byId;
+            if (byId === null || typeof byId !== "object") return "";
+            const running = [];
+            for (const id in byId) {
+                if (Object.hasOwn(byId, id) && byId[id]?.running === true) running.push(id);
+            }
+            if (running.length === 0) return "";
+            if (running.length === 1) return running[0];
+            running.sort();
+            return running.join(",");
+        }
+
+        function sameStringList(left, right) {
+            if (left === right) return true;
+            if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+            for (let i = 0; i < left.length; i += 1) {
+                if (left[i] !== right[i]) return false;
+            }
+            return true;
         }
 
         function endedRunningSessions(previousIds, currentIds) {
@@ -1893,18 +1519,24 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const followedVendor = modelVendor ?? routeVendor;
             const modelVendorRef = react.useRef(undefined);
             modelVendorRef.current = followedVendor;
+            const mountedRef = react.useRef(true);
+            react.useEffect(() => {
+                mountedRef.current = true;
+                return () => { mountedRef.current = false; };
+            }, []);
 
             const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
                     .then(unwrapSubscriptionRpc)
                     .then((status) => {
+                        if (!mountedRef.current) return;
                         const vendors = status?.vendors;
                         if (vendors === null || typeof vendors !== "object") return;
                         const hidden = readStoredList(SUBSCRIPTION_HIDDEN_KEY);
                         const activeList = vendorOrder(hidden).filter((id) =>
                             vendors[id]?.configured === true && vendors[id]?.needsReconnect !== true);
-                        setConfiguredVendors(activeList);
+                        setConfiguredVendors((previous) => (sameStringList(previous, activeList) ? previous : activeList));
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
                                 refreshQuota(force, vendor, { primary: false });
@@ -1916,11 +1548,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
-            const view = balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
+            const view = react.useMemo(() => balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
                 [...new Set([...configuredVendors, ...Object.keys(quotaState?.usageByVendor ?? {}), ...(quotaState?.vendor ? [quotaState.vendor] : [])])]
                     .filter((vendor) => typeof vendor === "string" && vendor.length > 0)
                     .map((vendor) => [vendor, true])
-            ));
+            )), [quotaState, deepState, modelLabel, configuredVendors]);
             const previousRunning = react.useRef(runningIds);
             react.useEffect(() => {
                 const ended = endedRunningSessions(previousRunning.current, runningIds);
@@ -1928,6 +1560,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 if (ended) refreshAll();
             }, [runningIds, refreshAll]);
             react.useEffect(() => {
+                if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
                 const onAuth = () => {
                     // The settings page announces a finished verification; the
                     // freshly verified vendor becomes the one the card shows and
@@ -1946,6 +1579,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             // A finished verification or a late remote service can change the
             // answer of the endpoint lookup, so the card asks again.
             react.useEffect(() => {
+                if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
                 const onRoutes = () => {
                     routeResolver.clear();
                     setRouteRevision((revision) => revision + 1);
@@ -2070,7 +1704,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         function writeStoredList(key, value) {
-            try { window.localStorage.setItem(key, JSON.stringify([...new Set(value)])); } catch { /* optional */ }
+            try {
+                const serialized = JSON.stringify([...new Set(value)]);
+                if (window.localStorage.getItem(key) === serialized) return;
+                window.localStorage.setItem(key, serialized);
+            } catch { /* optional */ }
         }
 
         const LEGACY_VENDOR_ALIASES = Object.freeze({ gemini: "google", antigravity: "google" });
@@ -2098,23 +1736,33 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
 
         function writeActiveVendor(vendor) {
             try {
-                if (vendor === undefined) window.localStorage.removeItem(SUBSCRIPTION_ACTIVE_KEY);
-                else window.localStorage.setItem(SUBSCRIPTION_ACTIVE_KEY, vendor);
+                const current = window.localStorage.getItem(SUBSCRIPTION_ACTIVE_KEY);
+                if (vendor === undefined) {
+                    if (current !== null) window.localStorage.removeItem(SUBSCRIPTION_ACTIVE_KEY);
+                } else if (current !== vendor) {
+                    window.localStorage.setItem(SUBSCRIPTION_ACTIVE_KEY, vendor);
+                }
             } catch {
                 // storage is optional
             }
         }
 
         function knownVendorIds(ids) {
-            const known = new Set(SUBSCRIPTION_VENDORS.map((vendor) => vendor.id));
-            return ids.filter((id) => known.has(id));
+            return ids.filter((id) => VENDOR_BY_ID.has(id));
         }
 
         function vendorOrder(hidden) {
-            const known = new Set(SUBSCRIPTION_VENDORS.map((vendor) => vendor.id));
-            const stored = readStoredList(SUBSCRIPTION_ORDER_KEY).filter((id) => known.has(id));
-            const rest = SUBSCRIPTION_VENDORS.map((vendor) => vendor.id).filter((id) => !stored.includes(id));
-            return [...stored, ...rest].filter((id) => !hidden.includes(id));
+            const hiddenSet = new Set(hidden);
+            const stored = readStoredList(SUBSCRIPTION_ORDER_KEY).filter((id) => VENDOR_BY_ID.has(id));
+            const storedSet = new Set(stored);
+            const ordered = [];
+            for (const id of stored) {
+                if (!hiddenSet.has(id)) ordered.push(id);
+            }
+            for (const vendor of SUBSCRIPTION_VENDORS) {
+                if (!storedSet.has(vendor.id) && !hiddenSet.has(vendor.id)) ordered.push(vendor.id);
+            }
+            return ordered;
         }
 
         function reorderVendor(order, from, to) {
@@ -2154,11 +1802,18 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
         }
 
         function nearestQuotaWindow(usage, now = Date.now()) {
-            const rows = [usage?.summary, ...Array.isArray(usage?.limits) ? usage.limits : []]
-                .filter((row) => row !== null && typeof row === "object" && Number.isFinite(Date.parse(row.resetAt)))
-                .filter((row) => Date.parse(row.resetAt) > now)
-                .sort((left, right) => Date.parse(left.resetAt) - Date.parse(right.resetAt));
-            return rows[0];
+            const candidates = [usage?.summary, ...(Array.isArray(usage?.limits) ? usage.limits : [])];
+            let bestRow;
+            let bestTime = Infinity;
+            for (const row of candidates) {
+                if (row === null || typeof row !== "object") continue;
+                const time = Date.parse(row.resetAt);
+                if (Number.isFinite(time) && time > now && time < bestTime) {
+                    bestTime = time;
+                    bestRow = row;
+                }
+            }
+            return bestRow;
         }
 
         function formatSummaryReset(value) {
@@ -2287,7 +1942,15 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const summaryGeneration = react.useRef(0);
             const dragId = react.useRef(undefined);
             const hoverTimer = react.useRef(undefined);
+            const copyTimer = react.useRef(undefined);
             const activeSignature = react.useRef("");
+
+            react.useEffect(() => () => {
+                if (typeof window !== "undefined") {
+                    window.clearTimeout(hoverTimer.current);
+                    window.clearTimeout(copyTimer.current);
+                }
+            }, []);
 
             const call = react.useCallback((endpoint, payload = {}) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") {
@@ -2319,7 +1982,9 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 if (signature === activeSignature.current) return;
                 activeSignature.current = signature;
                 writeActiveVendor(connected[0]);
-                window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
+                if (typeof window !== "undefined" && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+                    window.dispatchEvent(new Event(SUBSCRIPTION_AUTH_EVENT));
+                }
             }, [accounts, order]);
 
             react.useEffect(() => {
@@ -2557,7 +2222,8 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 try {
                     await navigator.clipboard.writeText(key);
                     setCopiedKey(vendor.id);
-                    window.setTimeout(() => setCopiedKey((current) => current === vendor.id ? undefined : current), 1200);
+                    window.clearTimeout(copyTimer.current);
+                    copyTimer.current = window.setTimeout(() => setCopiedKey((current) => current === vendor.id ? undefined : current), 1200);
                 } catch {
                     setError("复制失败，请检查浏览器剪贴板权限");
                 }
@@ -3391,6 +3057,18 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             const [discoverSelected, setDiscoverSelected] = react.useState(() => new Set());
             const dragModelIndex = react.useRef(undefined);
             const settingsMetaRef = react.useRef(undefined);
+            const mountedRef = react.useRef(true);
+            const loadGenRef = react.useRef(0);
+            const previewGenRef = react.useRef(0);
+
+            react.useEffect(() => {
+                mountedRef.current = true;
+                return () => {
+                    mountedRef.current = false;
+                    loadGenRef.current += 1;
+                    previewGenRef.current += 1;
+                };
+            }, []);
 
             const resolveRemote = react.useCallback(
                 () => (typeof getRemote === "function" ? getRemote() : remote),
@@ -3398,6 +3076,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
             );
 
             const loadProviders = react.useCallback(async () => {
+                const currentGen = ++loadGenRef.current;
                 setLoading(true);
                 try {
                     const liveRemote = resolveRemote();
@@ -3415,6 +3094,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                         describePromise,
                         configurablePromise
                     ]);
+                    if (!mountedRef.current || currentGen !== loadGenRef.current) return undefined;
                     const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
                     const settingsView = namespaces.find((entry) => entry?.ns === SETTINGS_NS)
                         ?? namespaces.find((entry) => entry?.ns === `include:${SETTINGS_NS}`);
@@ -3438,10 +3118,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                     }
                     return rows;
                 } catch (cause) {
+                    if (!mountedRef.current || currentGen !== loadGenRef.current) return undefined;
                     setError(cause?.message ?? "读取订阅模型配置失败");
                     return undefined;
                 } finally {
-                    setLoading(false);
+                    if (mountedRef.current && currentGen === loadGenRef.current) setLoading(false);
                 }
             }, [rpc, resolveRemote]);
 
@@ -3502,9 +3183,11 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                 const liveRemote = resolveRemote();
                 if (!providerEntry.customized && typeof liveRemote?.llm?.discoverModels === "function") {
                     const targetProvider = providerEntry.provider;
+                    const previewGen = ++previewGenRef.current;
                     void liveRemote.llm.discoverModels(SETTINGS_NS, { provider: targetProvider })
                         .then((res) => unwrapRemoteResult(res, "获取默认模型列表失败"))
                         .then((rawModels) => {
+                            if (!mountedRef.current || previewGen !== previewGenRef.current) return;
                             const models = Array.isArray(rawModels)
                                 ? rawModels.map((item) => enrichDiscoveredModel(targetProvider, item))
                                 : [];
@@ -3891,7 +3574,7 @@ const DEFAULT_OPTIONS = Object.freeze({ enabled: true });
                             }),
                             react.createElement("input", {
                                 type: "radio",
-                                name: `default-effort-${index}`,
+                                name: `dsh-dsm-default-effort-${index}`,
                                 checked: (model.defaultEffort || model.efforts[0]?.id) === effort.id,
                                 "aria-label": `默认档位 ${effort.id}`,
                                 onChange: () => updateModel(index, (cur) => ({ ...cur, defaultEffort: effort.id }))
@@ -4264,6 +3947,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                     if (typeof scope.inject !== "function") return;
                     try {
                         scope.inject(["remote", serviceKey], (remoteScope) => {
+                            if (disposed) return undefined;
                             const serviceName = serviceKey.slice("remote.".length);
                             let value;
                             try {
@@ -4314,8 +3998,16 @@ const BALANCE_SLOT = "sidebar.footer.action";
                         ...(llm !== undefined ? { llm } : {})
                     };
                 };
+                const clearTimers = () => {
+                    for (const timer of timers) clearTimeout(timer);
+                    timers.length = 0;
+                };
                 const install = () => {
-                    if (disposed || (disposeBalance !== undefined && disposeSettings !== undefined)) return true;
+                    if (disposed) return true;
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) {
+                        clearTimers();
+                        return true;
+                    }
                     const slots = scope.get("slots");
                     const rpc = scope.get("connection")?.rpc ?? connection.rpc;
                     if (slots === undefined || rpc === undefined) return false;
@@ -4340,6 +4032,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                             inject: () => ({ rpc, getRemote })
                         }, SubscriptionSettings));
                     }
+                    if (disposeBalance !== undefined && disposeSettings !== undefined) clearTimers();
                     return true;
                 };
                 if (!install()) {
@@ -4351,7 +4044,7 @@ const BALANCE_SLOT = "sidebar.footer.action";
                     disposed = true;
                     remoteSettings = undefined;
                     remoteLlm = undefined;
-                    for (const timer of timers) clearTimeout(timer);
+                    clearTimers();
                     try { disposeSettings?.(); } catch { /* ignore */ }
                     try { disposeBalance?.(); } catch { /* ignore */ }
                 };

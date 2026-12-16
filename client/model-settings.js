@@ -582,6 +582,18 @@
             const [discoverSelected, setDiscoverSelected] = react.useState(() => new Set());
             const dragModelIndex = react.useRef(undefined);
             const settingsMetaRef = react.useRef(undefined);
+            const mountedRef = react.useRef(true);
+            const loadGenRef = react.useRef(0);
+            const previewGenRef = react.useRef(0);
+
+            react.useEffect(() => {
+                mountedRef.current = true;
+                return () => {
+                    mountedRef.current = false;
+                    loadGenRef.current += 1;
+                    previewGenRef.current += 1;
+                };
+            }, []);
 
             const resolveRemote = react.useCallback(
                 () => (typeof getRemote === "function" ? getRemote() : remote),
@@ -589,6 +601,7 @@
             );
 
             const loadProviders = react.useCallback(async () => {
+                const currentGen = ++loadGenRef.current;
                 setLoading(true);
                 try {
                     const liveRemote = resolveRemote();
@@ -606,6 +619,7 @@
                         describePromise,
                         configurablePromise
                     ]);
+                    if (!mountedRef.current || currentGen !== loadGenRef.current) return undefined;
                     const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
                     const settingsView = namespaces.find((entry) => entry?.ns === SETTINGS_NS)
                         ?? namespaces.find((entry) => entry?.ns === `include:${SETTINGS_NS}`);
@@ -629,10 +643,11 @@
                     }
                     return rows;
                 } catch (cause) {
+                    if (!mountedRef.current || currentGen !== loadGenRef.current) return undefined;
                     setError(cause?.message ?? "读取订阅模型配置失败");
                     return undefined;
                 } finally {
-                    setLoading(false);
+                    if (mountedRef.current && currentGen === loadGenRef.current) setLoading(false);
                 }
             }, [rpc, resolveRemote]);
 
@@ -693,9 +708,11 @@
                 const liveRemote = resolveRemote();
                 if (!providerEntry.customized && typeof liveRemote?.llm?.discoverModels === "function") {
                     const targetProvider = providerEntry.provider;
+                    const previewGen = ++previewGenRef.current;
                     void liveRemote.llm.discoverModels(SETTINGS_NS, { provider: targetProvider })
                         .then((res) => unwrapRemoteResult(res, "获取默认模型列表失败"))
                         .then((rawModels) => {
+                            if (!mountedRef.current || previewGen !== previewGenRef.current) return;
                             const models = Array.isArray(rawModels)
                                 ? rawModels.map((item) => enrichDiscoveredModel(targetProvider, item))
                                 : [];
@@ -1082,7 +1099,7 @@
                             }),
                             react.createElement("input", {
                                 type: "radio",
-                                name: `default-effort-${index}`,
+                                name: `dsh-dsm-default-effort-${index}`,
                                 checked: (model.defaultEffort || model.efforts[0]?.id) === effort.id,
                                 "aria-label": `默认档位 ${effort.id}`,
                                 onChange: () => updateModel(index, (cur) => ({ ...cur, defaultEffort: effort.id }))

@@ -1,6 +1,7 @@
         // Sidebar card: subscription quota above, DeepSeek balance/today below.
         const DEEPSEEK_FALLBACK_CURRENCY = "CNY";
         const CURRENCY_FORMATTERS = new Map();
+        const MAX_CURRENCY_FORMATTERS = 16;
         const EMPTY_CONFIGURED_LIST = Object.freeze([]);
 
         function formatQuotaPercent(percent) {
@@ -15,6 +16,11 @@
                 if (formatter === undefined) {
                     formatter = new Intl.NumberFormat(undefined, { style: "currency", currency: code });
                     CURRENCY_FORMATTERS.set(code, formatter);
+                    while (CURRENCY_FORMATTERS.size > MAX_CURRENCY_FORMATTERS) {
+                        const oldest = CURRENCY_FORMATTERS.keys().next().value;
+                        if (oldest === undefined) break;
+                        CURRENCY_FORMATTERS.delete(oldest);
+                    }
                 }
                 return formatter.format(amount);
             } catch {
@@ -401,11 +407,25 @@
 `;
 
         function runningSessionIds(state) {
-            return Object.entries(state?.byId ?? {})
-                .filter(([, session]) => session?.running === true)
-                .map(([id]) => id)
-                .sort()
-                .join(",");
+            const byId = state?.byId;
+            if (byId === null || typeof byId !== "object") return "";
+            const running = [];
+            for (const id in byId) {
+                if (Object.hasOwn(byId, id) && byId[id]?.running === true) running.push(id);
+            }
+            if (running.length === 0) return "";
+            if (running.length === 1) return running[0];
+            running.sort();
+            return running.join(",");
+        }
+
+        function sameStringList(left, right) {
+            if (left === right) return true;
+            if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+            for (let i = 0; i < left.length; i += 1) {
+                if (left[i] !== right[i]) return false;
+            }
+            return true;
         }
 
         function endedRunningSessions(previousIds, currentIds) {
@@ -574,18 +594,24 @@
             const followedVendor = modelVendor ?? routeVendor;
             const modelVendorRef = react.useRef(undefined);
             modelVendorRef.current = followedVendor;
+            const mountedRef = react.useRef(true);
+            react.useEffect(() => {
+                mountedRef.current = true;
+                return () => { mountedRef.current = false; };
+            }, []);
 
             const syncConfiguredVendors = react.useCallback((force = false) => {
                 if (rpc === undefined || rpc === null || typeof rpc.call !== "function") return;
                 void rpc.call(ACCOUNT_CHANNEL, "auth/status", {})
                     .then(unwrapSubscriptionRpc)
                     .then((status) => {
+                        if (!mountedRef.current) return;
                         const vendors = status?.vendors;
                         if (vendors === null || typeof vendors !== "object") return;
                         const hidden = readStoredList(SUBSCRIPTION_HIDDEN_KEY);
                         const activeList = vendorOrder(hidden).filter((id) =>
                             vendors[id]?.configured === true && vendors[id]?.needsReconnect !== true);
-                        setConfiguredVendors(activeList);
+                        setConfiguredVendors((previous) => (sameStringList(previous, activeList) ? previous : activeList));
                         for (const vendor of activeList) {
                             if (vendor !== preferredVendor.current && vendor !== modelVendorRef.current) {
                                 refreshQuota(force, vendor, { primary: false });
@@ -597,11 +623,11 @@
 
             // Configured vendors plus everything already read: the active card is
             // driven by live data, not by the stored order snapshot.
-            const view = balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
+            const view = react.useMemo(() => balanceCardView(quotaState, deepState, modelLabel, Object.fromEntries(
                 [...new Set([...configuredVendors, ...Object.keys(quotaState?.usageByVendor ?? {}), ...(quotaState?.vendor ? [quotaState.vendor] : [])])]
                     .filter((vendor) => typeof vendor === "string" && vendor.length > 0)
                     .map((vendor) => [vendor, true])
-            ));
+            )), [quotaState, deepState, modelLabel, configuredVendors]);
             const previousRunning = react.useRef(runningIds);
             react.useEffect(() => {
                 const ended = endedRunningSessions(previousRunning.current, runningIds);
@@ -609,6 +635,7 @@
                 if (ended) refreshAll();
             }, [runningIds, refreshAll]);
             react.useEffect(() => {
+                if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
                 const onAuth = () => {
                     // The settings page announces a finished verification; the
                     // freshly verified vendor becomes the one the card shows and
@@ -627,6 +654,7 @@
             // A finished verification or a late remote service can change the
             // answer of the endpoint lookup, so the card asks again.
             react.useEffect(() => {
+                if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
                 const onRoutes = () => {
                     routeResolver.clear();
                     setRouteRevision((revision) => revision + 1);

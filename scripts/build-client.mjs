@@ -1,6 +1,6 @@
 // Build the browser module from small, ordered source fragments. No dependencies.
 // Usage: node scripts/build-client.mjs [--check]
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { FAMILIES } from "../host/provider-runtime/protocom-api.js";
 import { OAUTH_FAMILIES } from "../host/provider-runtime/subscription-oauth.js";
 import { MISTRAL_SUBSCRIPTION } from "../host/provider-runtime/mistral-subscription.js";
@@ -62,7 +62,7 @@ const sources = [
     "apply.js"
 ];
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const subscriptionCatalog = read("subscriptions.json");
+const subscriptionCatalog = JSON.stringify(JSON.parse(read("subscriptions.json")));
 const modelReasoningPresets = buildModelReasoningPresets();
 const body = sources.map((file) => {
     const content = read(`client/${file}`).replace(/\r\n/g, "\n").trim()
@@ -81,6 +81,11 @@ if (process.argv.includes("--check")) {
         console.log("client.js is up to date");
     }
 } else {
-    writeFileSync(target, generated, "utf8");
-    console.log(`built client.js from ${sources.length} modules`);
+    const current = existsSync(target) ? readFileSync(target, "utf8").replace(/\r\n/g, "\n") : undefined;
+    if (current === generated) {
+        console.log(`client.js is already up to date (${sources.length} modules)`);
+    } else {
+        writeFileSync(target, generated, "utf8");
+        console.log(`built client.js from ${sources.length} modules`);
+    }
 }

@@ -12,6 +12,12 @@
         const VENDOR_ROUTE_IDS = new Map(
             SUBSCRIPTION_VENDORS.map((vendor) => [vendor.id, buildRouteIds(vendor)])
         );
+        const VENDOR_BY_ROUTE_ID = new Map();
+        for (const vendor of SUBSCRIPTION_VENDORS) {
+            for (const routeId of VENDOR_ROUTE_IDS.get(vendor.id) ?? []) {
+                if (!VENDOR_BY_ROUTE_ID.has(routeId)) VENDOR_BY_ROUTE_ID.set(routeId, vendor.id);
+            }
+        }
 
         // Unambiguous API hosts only. Shared consumer platforms (google.com,
         // claude.ai, chatgpt.com) are omitted so standard API-key providers
@@ -74,14 +80,25 @@
         function vendorForExactProvider(provider) {
             const route = typeof provider === "string" ? provider.trim().toLowerCase() : "";
             if (route.length === 0) return undefined;
-            return SUBSCRIPTION_VENDORS.find((vendor) => providerRouteIds(vendor).includes(route))?.id;
+            return VENDOR_BY_ROUTE_ID.get(route);
         }
 
         function vendorForProviderWords(provider) {
             const words = providerWords(provider);
             if (words.length === 0) return undefined;
-            return SUBSCRIPTION_VENDORS.find((vendor) =>
-                providerRouteIds(vendor).some((id) => words.includes(id)))?.id;
+            let bestVendor;
+            let bestIndex = Infinity;
+            for (const word of words) {
+                const candidate = VENDOR_BY_ROUTE_ID.get(word);
+                if (candidate === undefined) continue;
+                const index = VENDOR_ORDER_INDEX.get(candidate) ?? Infinity;
+                if (index < bestIndex) {
+                    bestIndex = index;
+                    bestVendor = candidate;
+                    if (bestIndex === 0) break;
+                }
+            }
+            return bestVendor;
         }
 
         /**
@@ -135,12 +152,18 @@
         function providerRouteTable(described, configurableProviders) {
             const table = new Map();
             const namespaces = Array.isArray(described?.namespaces) ? described.namespaces : [];
-            if (!Array.isArray(configurableProviders)) return table;
+            if (!Array.isArray(configurableProviders) || namespaces.length === 0) return table;
+            const namespaceValues = new Map();
+            for (const namespace of namespaces) {
+                if (typeof namespace?.ns === "string" && !namespaceValues.has(namespace.ns)) {
+                    namespaceValues.set(namespace.ns, namespace.value);
+                }
+            }
             for (const entry of configurableProviders) {
                 const provider = entry?.provider;
                 if (typeof provider !== "string" || provider.length === 0) continue;
-                let profile = namespaces.find((namespace) => namespace?.ns === entry.settingsNs)?.value
-                    ?? namespaces.find((namespace) => namespace?.ns === `include:${entry.settingsNs}`)?.value;
+                let profile = namespaceValues.get(entry.settingsNs)
+                    ?? namespaceValues.get(`include:${entry.settingsNs}`);
                 for (const key of Array.isArray(entry.settingsPath) ? entry.settingsPath : []) {
                     profile = profile !== null && typeof profile === "object" ? profile[key] : undefined;
                 }
@@ -233,11 +256,23 @@
         function activeSessionIdOf(state) {
             const explicit = state?.activeSessionId ?? state?.selectedSessionId ?? state?.currentSessionId;
             if (typeof explicit === "string" && explicit.length > 0) return explicit;
-            const sessions = Object.values(state?.byId ?? {});
-            const current = sessions.find((session) => (session?.retainedBy?.mainView ?? 0) > 0)
-                ?? sessions.find((session) => session?.active === true || session?.focused === true)
-                ?? sessions.find((session) => session?.id !== undefined && session?.running === true);
-            return current?.id;
+            const byId = state?.byId;
+            if (byId === null || typeof byId !== "object") return undefined;
+            let activeFallback;
+            let runningFallback;
+            for (const key in byId) {
+                if (!Object.hasOwn(byId, key)) continue;
+                const session = byId[key];
+                if (session === null || typeof session !== "object") continue;
+                if ((session.retainedBy?.mainView ?? 0) > 0) return session.id;
+                if (activeFallback === undefined && (session.active === true || session.focused === true)) {
+                    activeFallback = session.id;
+                }
+                if (runningFallback === undefined && session.id !== undefined && session.running === true) {
+                    runningFallback = session.id;
+                }
+            }
+            return activeFallback ?? runningFallback;
         }
 
         function unwrapRawSelection(raw) {

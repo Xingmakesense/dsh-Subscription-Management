@@ -150,6 +150,7 @@ async function pollKimiFlow(scope, flow) {
 }
 
 export function pollKimiLogin(scope, id) {
+    pruneFlows();
     const flow = typeof id === "string" ? flows.get(id) : undefined;
     if (flow === undefined) return Promise.resolve(terminalFlow(id, "expired"));
     if (flow.inFlight !== undefined) return flow.inFlight;
@@ -161,6 +162,7 @@ export function pollKimiLogin(scope, id) {
 }
 
 export function cancelKimiLogin(id) {
+    pruneFlows();
     const flow = typeof id === "string" ? flows.get(id) : undefined;
     if (flow !== undefined) {
         flow.cancelled = true;
